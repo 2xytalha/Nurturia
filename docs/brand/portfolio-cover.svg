@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" role="img" aria-label="Nurturia — Grow together, naturally.">
+  <rect width="1600" height="900" fill="#f5f6ee"/>
+  <g transform="translate(-92 114) scale(2.1)">
+  <defs><clipPath id="icon"><rect x="122" y="66" width="188" height="188" rx="42"/></clipPath></defs>
+  <g clip-path="url(#icon)">
+    <rect x="122" y="66" width="188" height="188" fill="#FAF6EB"/>
+    <g transform="translate(122 66) scale(.734375)"><path fill="#416B50" fill-rule="evenodd" d="M128 72 C105 41 68 41 48 65 C15 106 44 150 128 218 C212 150 241 106 208 65 C188 41 151 41 128 72 Z M112 168 C104 117 133 86 184 87 C181 129 157 155 112 168 Z"/></g>
+  </g>
+  <rect x="122.5" y="66.5" width="187" height="187" rx="41.5" fill="none" stroke="#dce4d7"/>
+  <g font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif">
+    <text x="362" y="143" font-size="78" font-weight="700" letter-spacing="-3" fill="#24342a">Nurt<tspan fill="#416B50">uria</tspan></text>
+    <text x="366" y="190" font-size="30" font-weight="400" fill="#465e4e">Grow together, naturally.</text>
+    <text x="368" y="232" font-size="19" font-weight="500" fill="#64776a">Native iOS  ·  Free  ·  Offline</text>
+  </g>
+  </g>
+</svg>
