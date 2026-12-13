@@ -55,6 +55,35 @@ struct GardenGlass: ViewModifier {
         #endif
     }
 }
+// D3 Motion-inspired spring presets, implemented natively (no web runtime).
+private enum GardenMotion {
+    static let soft = Animation.interpolatingSpring(stiffness: 260, damping: 24)
+    static let settle = Animation.interpolatingSpring(stiffness: 280, damping: 22)
+    static let pop = Animation.interpolatingSpring(stiffness: 520, damping: 22)
+}
+private struct GardenPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
+            .opacity(configuration.isPressed ? 0.86 : 1)
+            .animation(reduceMotion ? nil : GardenMotion.settle, value: configuration.isPressed)
+    }
+}
+private struct GuideProgress: View {
+    let page: Int
+    let count: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        HStack(spacing: 7) {
+            ForEach(0..<count, id: \.self) { i in
+                Capsule().fill(i == page ? leaf : leaf.opacity(0.2))
+                    .frame(width: i == page ? 24 : 7, height: 7)
+            }
+        }.animation(reduceMotion ? nil : GardenMotion.soft, value: page)
+            .accessibilityLabel(L("Page \(page + 1) of \(count)", "\(count) sayfadan \(page + 1). sayfa"))
+    }
+}
 struct BrandMark: View {
     var size: CGFloat = 48
     var body: some View {
@@ -140,6 +169,7 @@ struct TodayView: View {
                     }
                     hero
                     overview
+                    if store.activePlants.isEmpty { emptyGardenCard.transition(.opacity.combined(with: .scale(scale: 0.98))) }
                     Text(L("Quick actions", "Hızlı işlemler")).font(.title2.bold())
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 76))], spacing: 10) {
                         quick("plus", L("Add plant", "Bitki ekle")) { add = true }
@@ -163,16 +193,7 @@ struct TodayView: View {
                             } }
                         }
                     }
-                    if store.activePlants.isEmpty {
-                        GardenCard(tint: leaf) {
-                            VStack(alignment: .leading, spacing: 12) {
-                                BrandMark(size: 48)
-                                Text(L("Your garden starts here", "Bahçen burada başlıyor")).font(.title2.bold())
-                                Text(L("Add your first plant and build a care routine that suits it.", "İlk bitkini ekle ve ona uygun bir bakım düzeni oluştur.")).foregroundStyle(.secondary)
-                                Button(L("Add my first plant", "İlk bitkimi ekle")) { add = true }.buttonStyle(.borderedProminent)
-                            }
-                        }
-                    } else {
+                    if !store.activePlants.isEmpty {
                         HStack {
                             Text(L("Needs attention", "İlgi bekleyenler")).font(.title2.bold())
                             Spacer()
@@ -220,7 +241,18 @@ struct TodayView: View {
             .sheet(isPresented: $library) { NavigationStack { LibraryView().toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("Done", "Bitti")) { library = false } } } } }
             .sheet(isPresented: $photo) { NavigationStack { QuickPhotoView() } }
             .sheet(item: $selected) { p in NavigationStack { PlantDetail(id: p.id).toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("Done", "Bitti")) { selected = nil } } } } }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: store.due.count)
+            .animation(reduceMotion ? nil : GardenMotion.soft, value: store.due.count)
+            .animation(reduceMotion ? nil : GardenMotion.soft, value: store.activePlants.isEmpty)
+        }
+    }
+    private var emptyGardenCard: some View {
+        GardenCard(tint: leaf) {
+            VStack(alignment: .leading, spacing: 12) {
+                BrandMark(size: 48)
+                Text(L("Your garden starts here", "Bahçen burada başlıyor")).font(.title2.bold())
+                Text(L("Add your first plant and build a care routine that suits it.", "İlk bitkini ekle ve ona uygun bir bakım düzeni oluştur.")).foregroundStyle(.secondary)
+                Button(L("Add my first plant", "İlk bitkimi ekle")) { add = true }.buttonStyle(.borderedProminent)
+            }
         }
     }
     private var hero: some View {
@@ -228,13 +260,23 @@ struct TodayView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 7) {
                     Text(L("YOUR CARE ROUND", "BUGÜNKÜ BAKIM")).font(.caption.weight(.semibold)).tracking(1.3)
-                    Text("\(store.due.count)").font(.system(.largeTitle, design: .rounded, weight: .heavy)).contentTransition(.numericText())
-                    Text(L("Soil checks due", "Toprak kontrolü bekliyor")).font(.headline)
+                    Text("\(store.due.count)").font(.system(.largeTitle, design: .rounded, weight: .heavy)).monospacedDigit().contentTransition(reduceMotion ? .identity : .numericText())
+                    Text(store.due.isEmpty ? (store.activePlants.isEmpty ? L("Your first plant awaits", "İlk bitkin seni bekliyor") : L("No soil checks due", "Bekleyen toprak kontrolü yok")) : L("Soil checks due", "Toprak kontrolü bekliyor")).font(.headline)
                 }
                 Spacer()
-                Image(systemName: "heart.circle.fill").font(.system(size: 54)).foregroundStyle(cream.opacity(0.85)).accessibilityHidden(true)
+                Image(systemName: store.due.isEmpty && !store.activePlants.isEmpty ? "checkmark.seal.fill" : "heart.circle.fill").font(.system(size: 54)).foregroundStyle(cream.opacity(0.85)).contentTransition(.symbolEffect(.replace)).accessibilityHidden(true)
             }
-            Text(L("Check the soil first. Water only when needed.", "Önce toprağı kontrol et. Yalnızca ihtiyaç varsa sula.")).font(.subheadline)
+            Group {
+                if store.activePlants.isEmpty {
+                    Text(L("Add a plant to start your own care routine.", "İlk bitkini ekle, bakım düzenini oluştur."))
+                } else if store.due.isEmpty {
+                    Text(otherDue.isEmpty && customDue.isEmpty
+                         ? L("All caught up! Enjoy a little time with your garden.", "Bugünkü bakımlar tamam! Bahçenle güzel bir gün geçir.")
+                         : L("No watering checks due. Other care tasks are listed below.", "Sulama kontrolü beklemiyor. Diğer bakım görevlerin aşağıda."))
+                } else {
+                    Text(L("Check the soil first. Water only when needed.", "Önce toprağı kontrol et. Yalnızca ihtiyaç varsa sula."))
+                }
+            }.font(.subheadline).contentTransition(.opacity)
             if let first = store.due.first {
                 Button { selected = first } label: { Label(L("Start care", "Bakıma başla"), systemImage: "arrow.right").font(.headline).frame(maxWidth: .infinity).padding(12).modifier(GardenGlass()) }.buttonStyle(.plain)
             }
@@ -256,6 +298,9 @@ struct TodayView: View {
                         GardenMetric(title: L("Care · 7 days", "Bakım · 7 gün"), value: "\(stats.buckets.reduce(0) { $0 + $1.count })", symbol: "checkmark.circle", tint: .orange)
                         GardenMetric(title: L("Water · 7 days", "Su · 7 gün"), value: CareUnits.volume(stats.waterML), symbol: "drop.fill", tint: .blue)
                     }
+                    if stats.buckets.reduce(0, { $0 + $1.count }) == 0 {
+                        Text(L("Your care history will appear here after your first recorded care.", "İlk bakımını kaydettiğinde bakım geçmişin burada görünecek.")).font(.caption).foregroundStyle(.secondary)
+                    }
                     Label(L("Garden statistics", "Bahçe istatistikleri"), systemImage: "chart.bar.xaxis").font(.subheadline.bold()).foregroundStyle(leaf)
                 }.foregroundStyle(.primary)
             }
@@ -267,7 +312,7 @@ struct TodayView: View {
                 Image(systemName: symbol).font(.title2).foregroundStyle(leaf).frame(width: 48, height: 48).modifier(GardenGlass())
                 Text(label).font(.caption.weight(.medium)).multilineTextAlignment(.center).foregroundStyle(.primary)
             }.frame(maxWidth: .infinity)
-        }.buttonStyle(.plain)
+        }.buttonStyle(GardenPressStyle())
     }
     private func plantCard(_ p: Plant) -> some View {
         Button { selected = p } label: { GardenCard { HStack { PlantRow(plant: p); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary) } } }.buttonStyle(.plain)
@@ -737,6 +782,7 @@ struct SettingsView: View {
     @State private var testMessage = false
     @State private var testOK = false
     @State private var eraseConfirm = false
+    @State private var qrGuide = false
     @AppStorage("backupReminder") private var backupReminder = false
     @AppStorage("hasOnboardedV2") private var hasOnboarded = false
     var body: some View {
@@ -796,6 +842,7 @@ struct SettingsView: View {
                 }
                 Section(L("About", "Hakkında")) {
                     Button(L("View welcome guide", "Karşılama rehberini göster")) { hasOnboarded = false }
+                    Button { qrGuide = true } label: { Label(L("QR label guide", "QR etiketi rehberi"), systemImage: "qrcode") }
                     LabeledContent(L("Version", "Sürüm"), value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
                     NavigationLink {
                         DeveloperView()
@@ -808,6 +855,7 @@ struct SettingsView: View {
                     }
                 }
             }.scrollContentBackground(.hidden).background(gardenBackground).navigationTitle(L("Settings", "Ayarlar"))
+                .fullScreenCover(isPresented: $qrGuide) { PlantQRGuide() }
                 .confirmationDialog(L("Erase your entire local garden?", "Tüm yerel bahçen silinsin mi?"), isPresented: $eraseConfirm, titleVisibility: .visible) {
                     Button(L("Erase garden", "Bahçeyi sil"), role: .destructive) { if store.eraseGarden() { backupReminder = false } }
                     Button(L("Cancel", "İptal"), role: .cancel) {}
@@ -851,9 +899,23 @@ struct OnboardingView: View {
     @State private var requesting = false
     @State private var migrate = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let symbols = ["leaf.fill", "drop.fill", "bell.badge"]
-    private var titles: [String] { [L("A little more green.", "Biraz daha yeşil."), L("Listen to your plants.", "Bitkilerini dinle."), L("Never forget a check.", "Kontrolleri unutma.")] }
-    private var messages: [String] { [L("Create a personal garden. Keep every plant, photo and care memory in one peaceful space.", "Kendi bahçeni oluştur. Bitkilerin, fotoğrafların ve bakım anıların huzurlu bir alanda toplansın."), L("Check the soil before watering. If it is still moist, postpone the check. Your routine learns from your observations.", "Sulamadan önce toprağı kontrol et. Hâlâ nemliyse ertele. Bakım düzenin gözlemlerinden öğrensin."), L("Choose gentle, grouped reminders for upcoming soil checks. No account, no ads. Your garden stays on your device.", "Yaklaşan toprak kontrolleri için sade, toplu bildirimler seç. Hesap yok, reklam yok. Bahçen cihazında kalsın.")] }
+    private let symbols = ["leaf.fill", "drop.fill", "camera.fill", "externaldrive.fill", "bell.badge"]
+    private let fallbackSymbols = ["🌱", "💧", "📷", "🗂️", "🔔"]
+    private var titles: [String] { [
+        L("A little more green.", "Biraz daha yeşil."),
+        L("Listen to your plants.", "Bitkilerini dinle."),
+        L("Watch your garden grow.", "Bahçenin büyümesini izle."),
+        L("Keep your memories safe.", "Anılarını güvende tut."),
+        L("Never forget a check.", "Kontrolleri unutma.")
+    ] }
+    private var messages: [String] { [
+        L("Create a personal garden. Keep every plant, photo and care memory in one peaceful space.", "Kendi bahçeni oluştur. Bitkilerin, fotoğrafların ve bakım anıların huzurlu bir alanda toplansın."),
+        L("Check the soil before watering. If it is still moist, postpone the check. Your routine learns from your observations.", "Sulamadan önce toprağı kontrol et. Hâlâ nemliyse ertele. Bakım düzenin gözlemlerinden öğrensin."),
+        L("Record photos, height and care in your growth journal. Look back at every little change.", "Büyüme günlüğüne fotoğraf, boy ve bakım kaydı ekle. Her küçük değişime dönüp bak."),
+        L("Your garden stays on your device. Export a JSON backup with photos to Files before changing devices.", "Bahçen cihazında kalır. Cihaz değiştirmeden önce fotoğraflarınla birlikte JSON yedeğini Dosyalar'a kaydet."),
+        L("Choose gentle, grouped reminders for upcoming soil checks. No account, no ads.", "Yaklaşan toprak kontrolleri için sade, toplu bildirimler seç. Hesap yok, reklam yok.")
+    ] }
+    private var lastPage: Int { symbols.count - 1 }
     var body: some View {
         VStack(spacing: 16) {
             HStack {
@@ -862,7 +924,7 @@ struct OnboardingView: View {
                 Button(L("Skip", "Atla")) { finish() }.font(.subheadline).disabled(requesting)
             }.padding(.horizontal, 24).padding(.top, 16)
             TabView(selection: $page) {
-                ForEach(0..<3) { i in
+                ForEach(symbols.indices, id: \.self) { i in
                     ScrollView {
                         VStack(spacing: 24) {
                             ZStack {
@@ -873,31 +935,31 @@ struct OnboardingView: View {
                                 else if UIImage(systemName: symbols[i]) != nil {
                                     Image(systemName: symbols[i]).font(.system(size: 76, weight: .light)).foregroundStyle(cream)
                                 } else {
-                                    Text(["🌱", "💧", "🔔"][i]).font(.system(size: 68))
+                                    Text(fallbackSymbols[i]).font(.system(size: 68))
                                 }
-                            }.accessibilityHidden(true)
+                            }.scaleEffect(reduceMotion || page == i ? 1 : 0.92)
+                                .animation(reduceMotion ? nil : GardenMotion.soft, value: page)
+                                .accessibilityHidden(true)
                             Text(titles[i]).font(.system(.largeTitle, design: .serif, weight: .semibold)).multilineTextAlignment(.center)
                             Text(messages[i]).font(.body).foregroundStyle(.secondary).multilineTextAlignment(.center).lineSpacing(4)
                         }.frame(maxWidth: 470).padding(24).frame(maxWidth: .infinity)
                     }.tag(i)
                 }
             }.tabViewStyle(.page(indexDisplayMode: .never))
-            HStack(spacing: 7) {
-                ForEach(0..<3) { i in Capsule().fill(i == page ? leaf : leaf.opacity(0.2)).frame(width: i == page ? 24 : 7, height: 7) }
-            }.accessibilityLabel(L("Page \(page + 1) of 3", "3 sayfadan \(page + 1). sayfa"))
+            GuideProgress(page: page, count: symbols.count)
             VStack(spacing: 12) {
                 Button {
-                    if page < 2 { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { page += 1 } }
+                    if page < lastPage { withAnimation(reduceMotion ? nil : GardenMotion.soft) { page += 1 } }
                     else { requesting = true; Task { reminders = await Reminders.enable(); store.refreshNotifications(); requesting = false; finish() } }
                 } label: {
                     HStack {
                         if requesting { ProgressView() }
-                        Text(page < 2 ? L("Continue", "Devam et") : L("Enable reminders", "Hatırlatmaları aç"))
-                        if page < 2 { Image(systemName: "arrow.right") }
+                        Text(page < lastPage ? L("Continue", "Devam et") : L("Enable reminders", "Hatırlatmaları aç"))
+                        if page < lastPage { Image(systemName: "arrow.right") }
                     }.font(.headline).frame(maxWidth: .infinity).padding(.vertical, 9)
                 }.buttonStyle(.borderedProminent).tint(leaf).disabled(requesting)
                 if page == 0 { Button { migrate = true } label: { Label(L("Restore an older backup", "Eski yedeği geri yükle"), systemImage: "externaldrive") }.font(.subheadline) }
-                if page == 2 { Button(L("Not now", "Şimdi değil")) { finish() }.disabled(requesting).font(.subheadline) }
+                if page == lastPage { Button(L("Not now", "Şimdi değil")) { finish() }.disabled(requesting).font(.subheadline) }
             }.padding(.horizontal, 24).padding(.bottom, 18)
         }.background(gardenBackground).tint(leaf).interactiveDismissDisabled()
             .sheet(isPresented: $migrate) { NavigationStack { BackupView().toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("Done", "Bitti")) { migrate = false } } } } }
@@ -1477,14 +1539,6 @@ struct CareEventRow: View {
 }
 
 struct DeveloperView: View {
-    private var sourceCodeURL: URL {
-        #if APP_STORE
-        // Link to the source tree, not the alternative IPA distribution page.
-        return URL(string: "https://github.com/2xytalha/Nurturia/tree/main/PlantCare")!
-        #else
-        return URL(string: "https://github.com/2xytalha/Nurturia")!
-        #endif
-    }
     var body: some View {
         Form {
             Section {
@@ -1511,13 +1565,6 @@ struct DeveloperView: View {
                         Label(L("Website", "Web sitesi"), systemImage: "globe")
                         Spacer()
                         Text("talhaates.qd.je").font(.subheadline).foregroundStyle(.secondary)
-                        Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Link(destination: sourceCodeURL) {
-                    HStack {
-                        Label(L("Source code", "Kaynak kodu"), systemImage: "folder")
-                        Spacer()
                         Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -1668,6 +1715,82 @@ struct PlantHealthView: View {
     }
 }
 
+// Both label entry points share one first-use state. Settings can replay independently.
+private struct PlantQRGuideGate: ViewModifier {
+    @AppStorage("hasSeenPlantQRGuideV1") private var seen = false
+    @State private var presenting = false
+    func body(content: Content) -> some View {
+        content.onAppear { if !seen { presenting = true } }
+            .fullScreenCover(isPresented: $presenting) {
+                PlantQRGuide()
+            }
+    }
+}
+private struct PlantQRGuide: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("hasSeenPlantQRGuideV1") private var seen = false
+    @State private var page = 0
+    private let icons = ["leaf.fill", "qrcode", "printer.fill", "qrcode.viewfinder"]
+    private var titles: [String] { [
+        L("A label for your plant", "Bitkine özel bir etiket"),
+        L("Create your own QR code", "Kendi QR kodunu oluştur"),
+        L("Print and place it", "Yazdır ve yerleştir"),
+        L("Scan to open your plant", "Tara ve bitkini aç")
+    ] }
+    private var messages: [String] { [
+        L("Nurturia QR labels are shortcuts to plants already saved in your garden. They do not identify unknown plants or read shop labels.", "Nurturia QR etiketleri bahçene eklediğin bitkilerin kısayoludur. Bilinmeyen bitkileri tanımaz, mağaza etiketlerini okumaz."),
+        L("Open one of your plants, then choose QR plant label in its details. A unique code is generated for that record.", "Bitkilerinden birini aç, detaylarındaki QR bitki etiketi seçeneğine dokun. O kayda özel bir kod oluşturulur."),
+        L("Use Share / print label to save, share or print the code. Place the printed label on the pot, away from water.", "Etiketi paylaş / yazdır ile kodu kaydet, paylaş veya yazdır. Etiketi saksıya, sudan uzak bir yere yerleştir."),
+        L("Use Scan in Nurturia with the camera or a photo. The matching plant must exist in your garden or a restored backup. Store QR codes and websites are not supported.", "Nurturia içindeki Tara seçeneğinde kamerayı veya fotoğrafı kullan. Eşleşen bitki bahçende ya da geri yüklenen yedekte bulunmalı. Mağaza QR kodları ve web bağlantıları desteklenmez.")
+    ] }
+    var body: some View {
+        VStack(spacing: 16) {
+            HStack {
+                BrandMark(size: 30)
+                Text(L("QR label guide", "QR etiketi rehberi")).font(.headline)
+                Spacer()
+            }.padding(.horizontal, 24).padding(.top, 16)
+            TabView(selection: $page) {
+                ForEach(icons.indices, id: \.self) { i in
+                    ScrollView {
+                        VStack(spacing: 24) {
+                            ZStack {
+                                Circle().fill(leaf.opacity(0.10)).frame(width: 208, height: 208)
+                                Circle().fill(forest).frame(width: 170, height: 170)
+                                Image(systemName: icons[i]).font(.system(size: 72, weight: .medium)).foregroundStyle(cream)
+                                if i == 3 {
+                                    Image(systemName: "checkmark.circle.fill").font(.system(size: 38))
+                                        .foregroundStyle(cream, forest).offset(x: 64, y: 65)
+                                }
+                            }.scaleEffect(reduceMotion || page == i ? 1 : 0.92)
+                                .animation(reduceMotion ? nil : GardenMotion.soft, value: page)
+                                .accessibilityHidden(true)
+                            Text(titles[i]).font(.system(.largeTitle, design: .serif, weight: .semibold)).multilineTextAlignment(.center)
+                            Text(messages[i]).foregroundStyle(.secondary).multilineTextAlignment(.center).lineSpacing(4)
+                        }.frame(maxWidth: 470).padding(24).frame(maxWidth: .infinity)
+                    }.tag(i)
+                }
+            }.tabViewStyle(.page(indexDisplayMode: .never))
+            GuideProgress(page: page, count: icons.count)
+            Button {
+                if page == icons.count - 1 { seen = true; dismiss() }
+                else { withAnimation(reduceMotion ? nil : GardenMotion.soft) { page += 1 } }
+            } label: {
+                Label(page == icons.count - 1 ? L("Got it", "Anladım") : L("Continue", "Devam et"),
+                      systemImage: page == icons.count - 1 ? "checkmark" : "arrow.right")
+                    .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 9)
+            }.buttonStyle(.borderedProminent).padding(.horizontal, 24)
+            if page > 0 {
+                Button(L("Back", "Geri")) { withAnimation(reduceMotion ? nil : GardenMotion.soft) { page -= 1 } }
+                    .font(.subheadline)
+            }
+        }.padding(.bottom, 18).background(gardenBackground).tint(leaf)
+            .interactiveDismissDisabled()
+            .sensoryFeedback(.selection, trigger: page)
+    }
+}
+
 struct PlantLabelView: View {
     let plant: Plant
     @State private var file: URL?
@@ -1704,6 +1827,7 @@ struct PlantLabelView: View {
                 if failed { Text(L("Could not create label file.", "Etiket dosyası oluşturulamadı.")).foregroundStyle(.secondary) }
             }.padding(24)
         }.navigationTitle(L("QR label", "QR etiketi"))
+            .modifier(PlantQRGuideGate())
             .onAppear {
                 guard file == nil, let bytes = qr()?.pngData() else { return }
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent("Nurturia-\(plant.id.uuidString).png")
@@ -1725,7 +1849,7 @@ struct PlantLabelScanner: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Image(systemName: "qrcode.viewfinder").font(.system(size: 42)).foregroundStyle(leaf)
                     Text(L("Find a plant by its label", "Bitkini etiketiyle bul")).font(.system(.title2, design: .serif, weight: .semibold))
-                    Text(L("Scan a Nurturia QR code. Other QR codes are never opened as links.", "Nurturia QR kodunu tara. Başka QR kodları bağlantı olarak açılmaz.")).font(.subheadline).foregroundStyle(.secondary)
+                    Text(L("Scan a label created in Nurturia for a saved plant. Shop QR codes cannot identify plants here.", "Kayıtlı bir bitki için Nurturia’da oluşturduğun etiketi tara. Mağaza QR kodları burada bitki tanımaz.")).font(.subheadline).foregroundStyle(.secondary)
                 }.padding(.vertical, 8)
             }
             Section {
@@ -1745,6 +1869,7 @@ struct PlantLabelScanner: View {
             }
             if let message { Section { Text(message).foregroundStyle(.secondary) } }
         }.navigationTitle(L("Scan label", "Etiket tara"))
+            .modifier(PlantQRGuideGate())
             .sheet(isPresented: $camera) {
                 NavigationStack {
                     LivePlantScanner { value in camera = false; handle(value) }
@@ -1768,7 +1893,11 @@ struct PlantLabelScanner: View {
     }
     private func handle(_ value: String) {
         matched = nil
-        guard let id = PlantLabel.parse(value), let plant = store.plant(id) else {
+        guard let id = PlantLabel.parse(value) else {
+            message = L("This is not a Nurturia label. Create a QR label from a saved plant first.", "Bu bir Nurturia etiketi değil. Önce kayıtlı bir bitkiden QR etiketi oluştur.")
+            return
+        }
+        guard let plant = store.plant(id) else {
             message = L("This label does not match a plant in your garden.", "Bu etiket bahçendeki bir bitkiyle eşleşmiyor.")
             return
         }
@@ -2317,7 +2446,7 @@ struct NurturiaHelp: View {
                 } else {
                     faq(L("When should I water?", "Ne zaman sulamalıyım?"), L("Reminders mean inspect the soil, not water automatically. If moist, postpone. Record watering only after doing it.", "Hatırlatıcı toprağı kontrol etmen içindir, otomatik sulama talimatı değildir. Nemliyse ertele; gerçekten suladıktan sonra kaydet."))
                     faq(L("Why did my schedule change?", "Planım neden değişti?"), L("Adaptive mode learns from moist-soil feedback and actual watering intervals.", "Uyarlanabilir mod gerçek sulama aralıklarından ve nem geri bildiriminden öğrenir."))
-                    faq(L("How do I move from PlantCare?", "PlantCare'den nasıl geçerim?"), L("Export a JSON backup in the old app, then open Backup & restore in Nurturia. Check your photos before deleting the old app.", "Eski uygulamadan JSON yedeği al, Nurturia'da Yedekleme ve geri yükleme bölümünden aç. Eski uygulamayı silmeden fotoğraflarını kontrol et."))
+                    faq(L("Can I scan a shop QR code?", "Mağaza QR kodunu tarayabilir miyim?"), L("No. Nurturia labels are created inside the app for your saved plants. Open a plant, choose QR plant label, print it and scan it later to open that record. Replay the QR guide in Settings.", "Hayır. Nurturia etiketleri uygulama içinde kayıtlı bitkilerin için oluşturulur. Bitkiyi aç, QR bitki etiketi seçeneğini kullan, yazdır ve daha sonra tarayarak kaydı aç. Rehberi Ayarlar’dan tekrar izleyebilirsin."))
                     faq(L("Why are reminders missing?", "Bildirimler neden gelmiyor?"), L("Check iOS permission, plant notifications, vacation mode and resume dates. Try a test notification in Settings.", "iOS iznini, bitki bildirimlerini, tatil modunu ve devam tarihini kontrol et. Ayarlardan test bildirimi gönder."))
                     faq(L("Is plant health a diagnosis?", "Bitki sağlık durumu teşhis mi?"), L("No. It records your observations. Check species-specific sources for care and pet safety.", "Hayır. Kendi gözlemlerini kaydeder. Bakım ve evcil hayvan güvenliği için türe özel kaynaklara bak."))
                 }
