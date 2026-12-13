@@ -194,14 +194,24 @@ import ImageIO
         guard !loadFailed else { throw BackupError.invalidData }
         let plan = GardenRestorePlan(backup: backup, existing: plants, replace: replace, updateExisting: updateExisting)
         let incoming = plan.incoming
-        if incoming.isEmpty && !replace { return 0 }
+        // A corrupt, empty, or demo-only backup must never erase an existing garden.
+        if incoming.isEmpty { if replace { throw BackupError.invalidData }; return 0 }
         var mapping: [String: String] = [:]
         var written: [URL] = []
         let oldPhotos = GardenBackup.photoNames(plants)
         do {
             for name in GardenBackup.photoNames(incoming) {
-                guard let bytes = backup.photos[name], let image = UIImage(data: bytes), image.size.width > 0, image.size.height > 0,
-                      image.size.width <= 6000, image.size.height <= 6000 else { throw BackupError.invalidData }
+                guard let bytes = backup.photos[name],
+                      let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+                      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                      let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                      let height = properties[kCGImagePropertyPixelHeight] as? Int,
+                      (1...6000).contains(width), (1...6000).contains(height),
+                      CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                          kCGImageSourceCreateThumbnailFromImageAlways: true,
+                          kCGImageSourceThumbnailMaxPixelSize: 120,
+                          kCGImageSourceShouldCacheImmediately: true
+                      ] as CFDictionary) != nil else { throw BackupError.invalidData }
                 let newName = UUID().uuidString + ".jpg"
                 let url = folder.appendingPathComponent(newName)
                 try bytes.write(to: url, options: .atomic)
@@ -261,10 +271,16 @@ import ImageIO
     }
     private var notificationTask: Task<Void, Never>?
     func refreshNotifications() {
-        notificationTask?.cancel()
+        let previous = notificationTask
+        previous?.cancel()
         let snapshot = activePlants.filter(\.sendsReminders)
         let until = vacationUntil
-        notificationTask = Task { await Reminders.refresh(plants: snapshot, vacationUntil: until) }
+        notificationTask = Task {
+            // An in-flight notification add must finish before the next refresh removes stale requests.
+            await previous?.value
+            guard !Task.isCancelled else { return }
+            await Reminders.refresh(plants: snapshot, vacationUntil: until)
+        }
     }
 }
 
