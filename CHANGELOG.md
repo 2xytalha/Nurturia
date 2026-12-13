@@ -1,3 +1,8 @@
+## 1.0.3
+- Smoother native animations and button feedback. A clearer empty garden and zero-care dashboard. Expanded five-page welcome guide. New QR label tutorial for creating, printing and scanning your own labels, with replay in Settings. Improved QR error messages, FAQ and developer profile.
+- Daha akıcı native animasyonlar ve buton geri bildirimleri. Boş bahçe ve sıfır bakım durumları daha anlaşılır. Beş sayfalık karşılama rehberi. Kendi QR etiketini oluşturmayı, yazdırmayı ve taramayı öğreten, Ayarlar'dan tekrar açılabilen yeni rehber. QR hata mesajları, SSS ve geliştirici profili iyileştirildi.
+- Same bundle ID, local data format and QR payload compatibility. Native spring motion respects Reduce Motion. Existing welcome completion is preserved; first-use QR guide has its own flag.
+
 ## 1.0.2
 - Present UIKit document picker directly from the current controller. Capture bounded file bytes in the delegate; no SwiftUI onDismiss dependency.
 - Restore feedback and preview above exports; automatically import valid real records into an empty garden; explicit merge, matching-ID recovery or whole-garden replacement for nonempty gardens. Show when a backup has zero new records. Old demo records may be explicitly converted to normal plants without restoring the DEBUG generator.
