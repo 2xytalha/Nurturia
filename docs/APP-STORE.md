@@ -2,6 +2,18 @@
 
 This pipeline is separate from the existing unsigned iPhone IPA / GitHub Releases workflow and the shared 2xytalha AltStore/SideStore catalog. The public sideload build still uses its original settings. The signed build uses the same app bundle identifier, `com.talhaates.nurturia`, and the `APP_STORE` compilation condition. Its source link opens the source tree rather than the distribution page. There is no in-app IPA updater or download/install mechanism in the inspected code. App Store updates use Apple's normal delivery.
 
+## Phone-only setup (automatic signing)
+
+If no Mac is available, use the workflow's default `signing: automatic` mode. It uses Xcode's automatic provisioning and App Store Connect API authentication for archive and distribution; no local .p12 or profile is required in this mode.
+
+Set only `APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, and `ASC_PRIVATE_KEY` as GitHub environment secrets. Create a **Team API Key** in App Store Connect with permissions for signing/provisioning and uploading; Admin is the practical role when distribution assets need to be created. Admin team keys are broad credentials: keep the key private, restrict the environment to main, require approval where available, and revoke the key if compromised. Developer-only upload permission may not suffice to create distribution assets.
+
+Use `upload: true` and `signing: automatic` on main only after you are ready to upload. Xcode may create or update signing assets in your Apple account. This script does not revoke existing certificates. Apple account permissions, certificate limits, agreements or provisioning errors can prevent automatic signing; this path cannot be verified without the account credentials. If automatic signing fails, the existing manual mode below remains available.
+
+## Manual certificate setup (alternative)
+
+The following sections describe the original manual mode. Choose `signing: manual` when running the upload workflow if using all seven secrets.
+
 ## 1. Apple account setup (one time)
 
 - Confirm the existing Nurturia app record uses explicit bundle ID `com.talhaates.nurturia` and your own Apple Developer team. Local notifications do not require a push notification entitlement.
