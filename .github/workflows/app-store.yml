@@ -15,6 +15,11 @@ on:
         description: 'Sign, validate and upload to App Store Connect / TestFlight'
         type: boolean
         default: false
+      signing:
+        description: 'Automatic Xcode signing (no local Mac) or manual certificate'
+        type: choice
+        options: [automatic, manual]
+        default: automatic
       version:
         description: 'App Store marketing version (e.g. 1.0.2)'
         type: string
@@ -47,6 +52,8 @@ jobs:
           plutil -lint PlantCare/en.lproj/InfoPlist.strings PlantCare/tr.lproj/InfoPlist.strings
           python3 Tests/brand_check.py
           python3 Tests/app_store_audit.py
+          bash -n scripts/app-store/upload-automatic.sh
+          bash -n scripts/app-store/upload-testflight.sh
       - name: Build App Store configuration without signing
         run: |
           set -o pipefail
@@ -88,7 +95,18 @@ jobs:
           persist-credentials: false
       - name: Select supported Xcode
         run: bash scripts/app-store/select-xcode.sh
-      - name: Sign, archive, validate and upload
+      - name: Automatic signing and upload
+        if: inputs.signing == 'automatic'
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          APP_VERSION: ${{ inputs.version }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: bash scripts/app-store/upload-automatic.sh
+      - name: Sign, archive, validate and upload manually
+        if: inputs.signing == 'manual'
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_DISTRIBUTION_P12_BASE64: ${{ secrets.APPLE_DISTRIBUTION_P12_BASE64 }}
