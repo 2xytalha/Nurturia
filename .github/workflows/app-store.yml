@@ -23,11 +23,11 @@ on:
       version:
         description: 'App Store marketing version (e.g. 1.0.2)'
         type: string
-        default: '1.0.2'
+        default: '1.0.3'
       build_number:
         description: 'Unused ascending App Store build number'
         type: string
-        default: '13'
+        default: '14'
 permissions:
   contents: read
 concurrency:
@@ -43,6 +43,8 @@ jobs:
           persist-credentials: false
       - name: Select supported Xcode
         run: bash scripts/app-store/select-xcode.sh
+      - name: Bundle public developer avatar
+        run: bash scripts/app-store/bundle-avatar.sh
       - name: Core logic, privacy and localization audit
         run: |
           set -euo pipefail
@@ -95,6 +97,8 @@ jobs:
           persist-credentials: false
       - name: Select supported Xcode
         run: bash scripts/app-store/select-xcode.sh
+      - name: Bundle public developer avatar
+        run: bash scripts/app-store/bundle-avatar.sh
       - name: Automatic signing and upload
         if: inputs.signing == 'automatic'
         env:
