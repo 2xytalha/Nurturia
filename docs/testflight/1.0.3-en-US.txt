@@ -1,0 +1,1 @@
+Smoother native animations and button feedback. A clearer empty garden and zero-care dashboard. Expanded five-page welcome guide. New QR label tutorial for creating, printing and scanning your own labels, with replay in Settings. Improved QR error messages, FAQ and developer profile.
