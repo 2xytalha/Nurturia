@@ -1,0 +1,102 @@
+name: App Store & TestFlight
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'PlantCare/**'
+      - 'PlantCare.xcodeproj/**'
+      - 'Tests/**'
+      - 'scripts/app-store/**'
+      - '.github/workflows/app-store.yml'
+      - 'PRIVACY.md'
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: 'Sign, validate and upload to App Store Connect / TestFlight'
+        type: boolean
+        default: false
+      version:
+        description: 'App Store marketing version (e.g. 1.0.2)'
+        type: string
+        default: '1.0.2'
+      build_number:
+        description: 'Unused ascending App Store build number'
+        type: string
+        default: '13'
+permissions:
+  contents: read
+concurrency:
+  group: app-store-main
+  cancel-in-progress: false
+jobs:
+  preflight:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select supported Xcode
+        run: bash scripts/app-store/select-xcode.sh
+      - name: Core logic, privacy and localization audit
+        run: |
+          set -euo pipefail
+          swiftc PlantCare/Models.swift Tests/CoreTests.swift -o "$RUNNER_TEMP/nurturia-core"
+          "$RUNNER_TEMP/nurturia-core"
+          plutil -lint PlantCare/PrivacyInfo.xcprivacy
+          plutil -lint PlantCare/en.lproj/InfoPlist.strings PlantCare/tr.lproj/InfoPlist.strings
+          python3 Tests/brand_check.py
+          python3 Tests/app_store_audit.py
+      - name: Build App Store configuration without signing
+        run: |
+          set -o pipefail
+          xcodebuild -project PlantCare.xcodeproj -scheme PlantCare -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/StoreBuild" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ARCHS=arm64 SWIFT_ACTIVE_COMPILATION_CONDITIONS=APP_STORE build 2>&1 | tee "$RUNNER_TEMP/store-preflight.log"
+      - name: Inspect App Store build
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/StoreBuild/Build/Products/Release-iphoneos/PlantCare.app"
+          test -f "$APP/PrivacyInfo.xcprivacy"
+          test -f "$APP/tr.lproj/InfoPlist.strings"
+          test -f "$APP/en.lproj/InfoPlist.strings"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")" = com.talhaates.nurturia
+          xcrun lipo "$APP/PlantCare" -verify_arch arm64
+          xcrun vtool -show-build "$APP/PlantCare"
+          if strings "$APP/PlantCare" | grep -E 'sideload/source\.json|releases/download/|releases/latest|altstore://|sidestore://'; then
+            echo "Unexpected alternative installation/update URL in App Store executable"; exit 1
+          fi
+      - name: Storage integration on iPhone simulator
+        run: bash Tests/run_store_integration.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app-store-preflight-report
+          path: |
+            app-store-localization-audit.json
+            ${{ runner.temp }}/store-preflight.log
+            ${{ runner.temp }}/integration-build.log
+          if-no-files-found: ignore
+          retention-days: 7
+  testflight:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.upload == true
+    needs: preflight
+    runs-on: macos-15
+    timeout-minutes: 35
+    environment: app-store
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select supported Xcode
+        run: bash scripts/app-store/select-xcode.sh
+      - name: Sign, archive, validate and upload
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_DISTRIBUTION_P12_BASE64: ${{ secrets.APPLE_DISTRIBUTION_P12_BASE64 }}
+          APPLE_DISTRIBUTION_P12_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_P12_PASSWORD }}
+          APPLE_APPSTORE_PROFILE_BASE64: ${{ secrets.APPLE_APPSTORE_PROFILE_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          APP_VERSION: ${{ inputs.version }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: bash scripts/app-store/upload-testflight.sh
