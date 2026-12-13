@@ -1,0 +1,1 @@
+Daha akıcı native animasyonlar ve buton geri bildirimleri. Boş bahçe ve sıfır bakım durumları daha anlaşılır. Beş sayfalık karşılama rehberi. Kendi QR etiketini oluşturmayı, yazdırmayı ve taramayı öğreten, Ayarlar'dan tekrar açılabilen yeni rehber. QR hata mesajları, SSS ve geliştirici profili iyileştirildi.
