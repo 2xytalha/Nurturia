@@ -264,7 +264,7 @@ struct TodayView: View {
                     Text(store.due.isEmpty ? (store.activePlants.isEmpty ? L("Your first plant awaits", "İlk bitkin seni bekliyor") : L("No soil checks due", "Bekleyen toprak kontrolü yok")) : L("Soil checks due", "Toprak kontrolü bekliyor")).font(.headline)
                 }
                 Spacer()
-                Image(systemName: store.due.isEmpty && !store.activePlants.isEmpty ? "checkmark.seal.fill" : "heart.circle.fill").font(.system(size: 54)).foregroundStyle(cream.opacity(0.85)).contentTransition(.symbolEffect(.replace)).accessibilityHidden(true)
+                Image(systemName: store.due.isEmpty && !store.activePlants.isEmpty ? "checkmark.seal.fill" : "heart.circle.fill").font(.system(size: 54)).foregroundStyle(cream.opacity(0.85)).contentTransition(reduceMotion ? .identity : .symbolEffect(.replace)).accessibilityHidden(true)
             }
             Group {
                 if store.activePlants.isEmpty {
@@ -299,7 +299,7 @@ struct TodayView: View {
                         GardenMetric(title: L("Water · 7 days", "Su · 7 gün"), value: CareUnits.volume(stats.waterML), symbol: "drop.fill", tint: .blue)
                     }
                     if stats.buckets.reduce(0, { $0 + $1.count }) == 0 {
-                        Text(L("Your care history will appear here after your first recorded care.", "İlk bakımını kaydettiğinde bakım geçmişin burada görünecek.")).font(.caption).foregroundStyle(.secondary)
+                        Text(L("No care recorded in the last 7 days. New entries will appear here.", "Son 7 günde bakım kaydı yok. Yeni kayıtların burada görünecek.")).font(.caption).foregroundStyle(.secondary)
                     }
                     Label(L("Garden statistics", "Bahçe istatistikleri"), systemImage: "chart.bar.xaxis").font(.subheadline.bold()).foregroundStyle(leaf)
                 }.foregroundStyle(.primary)
