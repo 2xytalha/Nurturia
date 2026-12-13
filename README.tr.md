@@ -11,7 +11,7 @@ SwiftUI ile geliştirilen, gizlilik odaklı native iPhone bitki bakım uygulamas
 [![Release](https://img.shields.io/github/v/release/2xytalha/Nurturia?color=416B50&label=release)](https://github.com/2xytalha/Nurturia/releases/latest)
 [![Build](https://github.com/2xytalha/Nurturia/actions/workflows/ios-build.yml/badge.svg)](https://github.com/2xytalha/Nurturia/actions/workflows/ios-build.yml)
 
-[**IPA İndir**](https://github.com/2xytalha/Nurturia/releases/latest) · [Sürüm notları](CHANGELOG.md) · [English](README.md)
+[**Herkese açık beta — yakında**](#herkese-açık-beta--yakında) · [Sürüm notları](CHANGELOG.md) · [English](README.md)
 
 </div>
 
@@ -59,29 +59,11 @@ Bakım bilgileri eğitici önerilerdir; teşhis veya tür bazında doğrulanmı�
 
 12 dil seçeneği bulunur. Türkçe ve İngilizce ana dillerdir; diğer dillerde çevrilmemiş metinler İngilizce gösterilir.
 
-## Sideloading (kurulum)
+## Herkese açık beta — yakında
 
-Nurturia iOS 17 ve üzeri iPhone'ları destekler. Native Liquid Glass için iOS 26 veya üzeri gerekir.
+**Yakında TestFlight'ta görüşürüz! 🌱**
 
-### Kaynağı ekle (önerilen)
-
-AltStore Classic veya SideStore içinde **Sources / Kaynaklar → +** bölümüne aşağıdaki ortak **2xytalha** kaynak adresini ekle. SwipeClean, Nurturia ve ileride kataloğa eklenecek uygulamalar tek yerde görünür; yayınlanan yeni IPA sürümleri katalogda otomatik güncellenir.
-
-```text
-https://raw.githubusercontent.com/2xytalha/my-webpage/main/sideload/source.json
-```
-
-[Ortak kaynak dosyası](https://raw.githubusercontent.com/2xytalha/my-webpage/main/sideload/source.json) · [Katalog bilgileri](https://github.com/2xytalha/my-webpage/tree/main/sideload)
-
-Daha önce yalnızca SwipeClean kaynağını eklediysen, yeni ortak kaynağa geçerken eski kaynağı kaldırabilirsin; uygulamayı silmen gerekmez. Bu kaynak AltStore PAL için değildir.
-
-### IPA dosyasını manuel kur
-
-1. [Son sürüm](https://github.com/2xytalha/Nurturia/releases/latest) sayfasından imzasız IPA dosyasını indir.
-2. Geçerli sertifika ve uyumlu provisioning profiliyle imzala veya [AltStore Classic](https://altstore.io/) / [SideStore](https://sidestore.io/) gibi uygun bir sideloading aracıyla içe aktar.
-3. iPhone'a kur. Bildirim ve kamera özelliklerini kullanmak istiyorsan gerekli izinleri ver.
-
-IPA imzasızdır, ARM64 mimarisinde gerçek iPhone için derlenir; App Store veya simülatör paketi değildir. Güncellemelerde verilerin korunması için aynı Bundle ID ve uyumlu imzalama yapılandırmasını kullan.
+İlk herkese açık beta Apple'ın beta incelemesini bekliyor. Davet bağlantısı hazır olduğunda burada paylaşılacak.
 
 ## Yedekleme ve eski sürümden geçiş
 
