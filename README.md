@@ -11,7 +11,7 @@ A private, native iPhone plant care companion built with SwiftUI.
 [![Release](https://img.shields.io/github/v/release/2xytalha/Nurturia?color=416B50&label=release)](https://github.com/2xytalha/Nurturia/releases/latest)
 [![Build](https://github.com/2xytalha/Nurturia/actions/workflows/ios-build.yml/badge.svg)](https://github.com/2xytalha/Nurturia/actions/workflows/ios-build.yml)
 
-[**Download IPA**](https://github.com/2xytalha/Nurturia/releases/latest) · [Changelog](CHANGELOG.md) · [Türkçe](README.tr.md)
+[**Public beta — coming soon**](#public-beta--coming-soon) · [Changelog](CHANGELOG.md) · [Türkçe](README.tr.md)
 
 </div>
 
@@ -59,29 +59,11 @@ Care guidance is educational, not a diagnosis or individually verified species-s
 
 The app offers 12 language choices. English and Turkish are the primary languages; untranslated strings in other languages fall back to English.
 
-## Installation (sideloading)
+## Public beta — coming soon
 
-Nurturia supports iPhone running iOS 17 or later. Native Liquid Glass requires iOS 26 or later.
+**See you soon on TestFlight! 🌱**
 
-### Add the source (recommended)
-
-In AltStore Classic or SideStore, open **Sources → +** and add the shared **2xytalha** source URL. Browse SwipeClean, Nurturia and future registered apps in one place; newly published IPA releases are added automatically to the catalog.
-
-```text
-https://raw.githubusercontent.com/2xytalha/my-webpage/main/sideload/source.json
-```
-
-[Shared source file](https://raw.githubusercontent.com/2xytalha/my-webpage/main/sideload/source.json) · [Catalog information](https://github.com/2xytalha/my-webpage/tree/main/sideload)
-
-If you already added the old SwipeClean-only source, you can remove that source when switching; there is no need to uninstall the app. This source is for AltStore Classic and SideStore, not AltStore PAL.
-
-### Install the IPA manually
-
-1. Open [Releases](https://github.com/2xytalha/Nurturia/releases/latest) and download the unsigned IPA attached to the latest release.
-2. Sign it using a valid certificate and compatible provisioning profile, or import it into a suitable sideloading tool such as [AltStore Classic](https://altstore.io/) or [SideStore](https://sidestore.io/).
-3. Install it on your iPhone and grant notification or camera access only if you want to use those features.
-
-The IPA is unsigned, ARM64 and built for a physical iPhone. It is not an App Store package or a simulator build. Keep the same bundle identifier and compatible signing configuration to preserve the app's local data during updates.
+The first public beta is awaiting Beta App Review. A public invitation link will be shared here once available.
 
 ## Backup and migration
 
