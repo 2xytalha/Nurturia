@@ -54,7 +54,9 @@ import UIKit
         let bad = GardenBackup(plants: [badPlant], photos: [photo: Data([1,2,3])])
         do { _ = try reopened.importBackup(bad, replace: true); throw Failure(description: "invalid image accepted") } catch BackupError.invalidData {}
         try check(reopened.plants == before, "rollback preserves garden")
-        try check(try GardenBackup.decodePortable(reopened.makeBackup()).photos == GardenBackup.decodePortable(beforeBytes).photos, "rollback preserves photos")
+        let afterBackup = try GardenBackup.decodePortable(reopened.makeBackup())
+        let beforeBackup = try GardenBackup.decodePortable(beforeBytes)
+        try check(afterBackup.photos == beforeBackup.photos, "rollback preserves photos")
         do { _ = try reopened.importBackup(GardenBackup(plants: [], photos: [:]), replace: true); throw Failure(description: "empty replacement accepted") } catch BackupError.invalidData {}
         try check(PlantStore().plants == before, "failed restores preserve disk")
         let replaced = try reopened.importBackup(recovery, replace: true)
