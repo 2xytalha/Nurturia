@@ -29,7 +29,7 @@ Nurturia brings your plants, care schedules and growth memories together in one 
 
 Discover a calmer way to care for your plants in our official introduction film, **Grow Together, Naturally**.
 
-[▶ Watch the official trailer (English)](https://github.com/2xytalha/Nurturia/blob/main/Nurturia_Grow_Together_English.mov)
+https://github.com/user-attachments/assets/47c1e74f-cb5e-4f60-a21d-f648a0f943aa
 
 ## How it works
 
