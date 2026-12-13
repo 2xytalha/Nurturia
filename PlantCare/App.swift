@@ -796,7 +796,7 @@ struct SettingsView: View {
                 }
                 Section(L("About", "Hakkında")) {
                     Button(L("View welcome guide", "Karşılama rehberini göster")) { hasOnboarded = false }
-                    LabeledContent(L("Version", "Sürüm"), value: "1.0.2")
+                    LabeledContent(L("Version", "Sürüm"), value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
                     NavigationLink {
                         DeveloperView()
                     } label: {
@@ -1477,6 +1477,14 @@ struct CareEventRow: View {
 }
 
 struct DeveloperView: View {
+    private var sourceCodeURL: URL {
+        #if APP_STORE
+        // Link to the source tree, not the alternative IPA distribution page.
+        return URL(string: "https://github.com/2xytalha/Nurturia/tree/main/PlantCare")!
+        #else
+        return URL(string: "https://github.com/2xytalha/Nurturia")!
+        #endif
+    }
     var body: some View {
         Form {
             Section {
@@ -1506,7 +1514,7 @@ struct DeveloperView: View {
                         Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                Link(destination: URL(string: "https://github.com/2xytalha/Nurturia")!) {
+                Link(destination: sourceCodeURL) {
                     HStack {
                         Label(L("Source code", "Kaynak kodu"), systemImage: "folder")
                         Spacer()
@@ -2305,6 +2313,7 @@ struct NurturiaHelp: View {
                 if privacy {
                     faq(L("Your data stays yours", "Verilerin sana ait"), L("No account, tracking, analytics, ads or backend. Plant records, photos and preferences are local. Camera and photo selection are used only when you choose them. Notifications are local. Exports and shares leave the app only when you choose. External links open your browser. Device backups follow system settings.", "Hesap, takip, analiz, reklam veya sunucu yok. Bitki kayıtları, fotoğraflar ve tercihler yerelde saklanır. Kamera ve fotoğraf seçimi yalnızca sen istediğinde kullanılır. Bildirimler yereldir. Yedekler ve paylaşımlar yalnızca sen seçtiğinde uygulama dışına çıkar. Harici bağlantılar tarayıcıyı açar. Cihaz yedekleri sistem ayarlarına bağlıdır."))
                     faq(L("Erase garden", "Bahçeyi sil"), L("Use Settings → Privacy to erase local garden records. External copies must be removed separately.", "Yerel bahçe kayıtlarını silmek için Ayarlar → Gizlilik bölümünü kullan. Harici kopyaları ayrıca silmelisin."))
+                    Link(L("Privacy policy", "Gizlilik politikası"), destination: URL(string: "https://github.com/2xytalha/Nurturia/blob/main/PRIVACY.md")!)
                 } else {
                     faq(L("When should I water?", "Ne zaman sulamalıyım?"), L("Reminders mean inspect the soil, not water automatically. If moist, postpone. Record watering only after doing it.", "Hatırlatıcı toprağı kontrol etmen içindir, otomatik sulama talimatı değildir. Nemliyse ertele; gerçekten suladıktan sonra kaydet."))
                     faq(L("Why did my schedule change?", "Planım neden değişti?"), L("Adaptive mode learns from moist-soil feedback and actual watering intervals.", "Uyarlanabilir mod gerçek sulama aralıklarından ve nem geri bildiriminden öğrenir."))
