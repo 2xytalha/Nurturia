@@ -25,6 +25,12 @@ Nurturia brings your plants, care schedules and growth memories together in one 
 | :---: | :---: | :---: |
 | Offline plant library | Switch inside the app | Free, no account required |
 
+## Meet Nurturia
+
+Discover a calmer way to care for your plants in our official introduction film, **Grow Together, Naturally**.
+
+[▶ Watch the official trailer (English)](https://github.com/2xytalha/Nurturia/blob/main/Nurturia_Grow_Together_English.mov)
+
 ## How it works
 
 | Screen | What you can do |
