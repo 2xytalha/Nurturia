@@ -1574,6 +1574,7 @@ struct DeveloperView: View {
 }
 
 struct GardenMetric: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title: String
     let value: String
     let symbol: String
@@ -1581,7 +1582,9 @@ struct GardenMetric: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Image(systemName: symbol).font(.title3).foregroundStyle(tint).accessibilityHidden(true)
-            Text(value).font(.system(.title2, design: .rounded, weight: .bold)).minimumScaleFactor(0.65)
+            Text(value).font(.system(.title2, design: .rounded, weight: .bold)).monospacedDigit().minimumScaleFactor(0.65)
+                .contentTransition(reduceMotion ? .identity : .numericText())
+                .animation(reduceMotion ? nil : GardenMotion.settle, value: value)
             Text(title).font(.caption).foregroundStyle(.secondary)
         }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
             .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 18))
@@ -1744,6 +1747,12 @@ private struct PlantQRGuide: View {
         L("Use Share / print label to save, share or print the code. Place the printed label on the pot, away from water.", "Etiketi paylaş / yazdır ile kodu kaydet, paylaş veya yazdır. Etiketi saksıya, sudan uzak bir yere yerleştir."),
         L("Use Scan in Nurturia with the camera or a photo. The matching plant must exist in your garden or a restored backup. Store QR codes and websites are not supported.", "Nurturia içindeki Tara seçeneğinde kamerayı veya fotoğrafı kullan. Eşleşen bitki bahçende ya da geri yüklenen yedekte bulunmalı. Mağaza QR kodları ve web bağlantıları desteklenmez.")
     ] }
+    private var steps: [String] { [
+        L("Saved plant → Personal label", "Kayıtlı bitki → Kişisel etiket"),
+        L("My plants → Plant details → QR plant label", "Bitkilerim → Bitki detayları → QR bitki etiketi"),
+        L("Share / print label → Print", "Etiketi paylaş / yazdır → Yazdır"),
+        L("Quick actions → Scan → Open plant", "Hızlı işlemler → Tara → Bitkiyi aç")
+    ] }
     var body: some View {
         VStack(spacing: 16) {
             HStack {
@@ -1759,15 +1768,23 @@ private struct PlantQRGuide: View {
                                 Circle().fill(leaf.opacity(0.10)).frame(width: 208, height: 208)
                                 Circle().fill(forest).frame(width: 170, height: 170)
                                 Image(systemName: icons[i]).font(.system(size: 72, weight: .medium)).foregroundStyle(cream)
-                                if i == 3 {
-                                    Image(systemName: "checkmark.circle.fill").font(.system(size: 38))
-                                        .foregroundStyle(cream, forest).offset(x: 64, y: 65)
+                                if i > 0 {
+                                    Image(systemName: i == 3 ? "checkmark.circle.fill" : (i == 2 ? "qrcode" : "leaf.fill"))
+                                        .font(.system(size: 28, weight: .semibold)).foregroundStyle(forest)
+                                        .frame(width: 48, height: 48).background(cream, in: Circle())
+                                        .scaleEffect(reduceMotion || page == i ? 1 : 0.75)
+                                        .animation(reduceMotion ? nil : GardenMotion.pop, value: page)
+                                        .offset(x: 64, y: 65)
                                 }
                             }.scaleEffect(reduceMotion || page == i ? 1 : 0.92)
                                 .animation(reduceMotion ? nil : GardenMotion.soft, value: page)
                                 .accessibilityHidden(true)
                             Text(titles[i]).font(.system(.largeTitle, design: .serif, weight: .semibold)).multilineTextAlignment(.center)
                             Text(messages[i]).foregroundStyle(.secondary).multilineTextAlignment(.center).lineSpacing(4)
+                            Label(steps[i], systemImage: "arrow.turn.down.right").font(.subheadline.weight(.medium))
+                                .foregroundStyle(leaf).multilineTextAlignment(.center)
+                                .padding(14).frame(maxWidth: .infinity)
+                                .background(leaf.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
                         }.frame(maxWidth: 470).padding(24).frame(maxWidth: .infinity)
                     }.tag(i)
                 }
