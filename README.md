@@ -11,7 +11,7 @@ A private, native iPhone plant care companion built with SwiftUI.
 [![Release](https://img.shields.io/github/v/release/2xytalha/Nurturia?color=416B50&label=release)](https://github.com/2xytalha/Nurturia/releases/latest)
 [![Build](https://github.com/2xytalha/Nurturia/actions/workflows/ios-build.yml/badge.svg)](https://github.com/2xytalha/Nurturia/actions/workflows/ios-build.yml)
 
-[**Public beta — coming soon**](#public-beta--coming-soon) · [Changelog](CHANGELOG.md) · [Türkçe](README.tr.md)
+[**Join TestFlight**](https://testflight.apple.com/join/ZvdME6Wb) · [Changelog](CHANGELOG.md) · [Türkçe](README.tr.md)
 
 </div>
 
@@ -65,11 +65,13 @@ Care guidance is educational, not a diagnosis or individually verified species-s
 
 The app offers 12 language choices. English and Turkish are the primary languages; untranslated strings in other languages fall back to English.
 
-## Public beta — coming soon
+## Public beta — now live
 
-**See you soon on TestFlight! 🌱**
+**Grow with us on TestFlight! 🌱**
 
-The first public beta is awaiting Beta App Review. A public invitation link will be shared here once available.
+Nurturia's public beta is now open. Join for free on your iPhone and help shape the app with your feedback.
+
+[**Join the TestFlight beta**](https://testflight.apple.com/join/ZvdME6Wb)
 
 ## Backup and migration
 
