@@ -11,7 +11,7 @@ SwiftUI ile geliştirilen, gizlilik odaklı native iPhone bitki bakım uygulamas
 [![Release](https://img.shields.io/github/v/release/2xytalha/Nurturia?color=416B50&label=release)](https://github.com/2xytalha/Nurturia/releases/latest)
 [![Build](https://github.com/2xytalha/Nurturia/actions/workflows/ios-build.yml/badge.svg)](https://github.com/2xytalha/Nurturia/actions/workflows/ios-build.yml)
 
-[**Herkese açık beta — yakında**](#herkese-açık-beta--yakında) · [Sürüm notları](CHANGELOG.md) · [English](README.md)
+[**TestFlight'a katıl**](https://testflight.apple.com/join/ZvdME6Wb) · [Sürüm notları](CHANGELOG.md) · [English](README.md)
 
 </div>
 
@@ -59,11 +59,13 @@ Bakım bilgileri eğitici önerilerdir; teşhis veya tür bazında doğrulanmı�
 
 12 dil seçeneği bulunur. Türkçe ve İngilizce ana dillerdir; diğer dillerde çevrilmemiş metinler İngilizce gösterilir.
 
-## Herkese açık beta — yakında
+## Herkese açık beta — yayında
 
-**Yakında TestFlight'ta görüşürüz! 🌱**
+**TestFlight'ta birlikte büyüyelim! 🌱**
 
-İlk herkese açık beta Apple'ın beta incelemesini bekliyor. Davet bağlantısı hazır olduğunda burada paylaşılacak.
+Nurturia'nın herkese açık beta testi başladı. iPhone'unda ücretsiz olarak katıl, geri bildirimlerinle uygulamanın gelişimine katkıda bulun.
+
+[**TestFlight beta testine katıl**](https://testflight.apple.com/join/ZvdME6Wb)
 
 ## Yedekleme ve eski sürümden geçiş
 
