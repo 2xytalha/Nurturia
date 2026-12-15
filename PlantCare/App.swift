@@ -359,18 +359,34 @@ struct TodayView: View {
 
 struct CollectionView: View {
     @EnvironmentObject var store: PlantStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scanLabel = false
     @State private var add = false
     @State private var query = ""
-    @State private var room: String? = nil
+    @State private var room: String?
     @AppStorage("collectionGrid") private var grid = true
     @AppStorage("collectionSort") private var sort = "manual"
     @State private var dueOnly = false
     @State private var favoriteOnly = false
+    @State private var species: String?
+    @State private var health: String?
     @State private var bulkSchedule = false
+    @State private var editing = false
+    @State private var selected: Set<UUID> = []
+    @State private var archive = false
+    @State private var changeRoom = false
+    @State private var roomName = ""
+    @State private var water = false
     private var rooms: [String] { Array(Set(store.activePlants.map(\.room).filter { !$0.isEmpty })).sorted() }
+    private var speciesNames: [String] { Array(Set(store.activePlants.map(\.species).filter { !$0.isEmpty })).sorted() }
+    private var filterCount: Int { [room != nil, species != nil, health != nil, dueOnly, favoriteOnly, sort != "manual"].filter { $0 }.count }
+    private var canReorder: Bool { filterCount == 0 && query.isEmpty }
     private var filtered: [Plant] {
-        let values = store.activePlants.filter { p in (!dueOnly || p.isDue()) && (!favoriteOnly || p.favorite == true) && (room == nil || p.room == room) && p.matches(query) }
+        let values = store.activePlants.filter { p in
+            (!dueOnly || p.isDue()) && (!favoriteOnly || p.favorite == true) &&
+            (room == nil || p.room == room) && (species == nil || p.species == species) &&
+            (health == nil || p.status.rawValue == health) && p.matches(query)
+        }
         switch sort {
         case "name": return values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         case "due": return values.sorted { $0.nextCheck < $1.nextCheck }
@@ -380,61 +396,131 @@ struct CollectionView: View {
     }
     var body: some View {
         NavigationStack {
-            Group {
-                if grid {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
-                            if !rooms.isEmpty { roomPicker }
-                            if filtered.isEmpty { empty }
+            VStack(spacing: 0) {
+                controls.padding(.horizontal, 16).padding(.vertical, 10)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if filtered.isEmpty { GardenEmpty(symbol: "leaf", title: L("No plants", "Bitki bulunamadı"), message: L("Add a plant or change your filters.", "Bitki ekle veya filtreleri değiştir.")) }
+                        if grid {
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 14)], spacing: 14) {
-                                ForEach(filtered) { p in
-                                    NavigationLink { PlantDetail(id: p.id) } label: { PlantTile(plant: p) }.buttonStyle(.plain)
-                                }
+                                ForEach(filtered) { plant in plantItem(plant) }
                             }
-                        }.padding(16)
-                    }.background(gardenBackground)
-                } else {
-                    List {
-                        if !rooms.isEmpty { roomPicker }
-                        if filtered.isEmpty { empty }
-                        ForEach(filtered) { p in NavigationLink { PlantDetail(id: p.id) } label: { PlantRow(plant: p) } }
-                            .onMove(perform: room == nil && query.isEmpty && sort == "manual" && !dueOnly && !favoriteOnly ? { store.moveActive(from: $0, to: $1) } : nil)
+                        } else {
+                            LazyVStack(spacing: 10) { ForEach(filtered) { plant in plantItem(plant) } }
+                        }
+                    }.padding(.horizontal, 16).padding(.top, 6).padding(.bottom, editing ? 80 : 142)
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if !editing {
+                        VStack(spacing: 12) {
+                            Button { scanLabel = true } label: {
+                                Image(systemName: "qrcode.viewfinder").font(.title2.weight(.semibold)).frame(width: 48, height: 48)
+                                    .foregroundStyle(leaf).background(.regularMaterial, in: Circle())
+                            }.accessibilityLabel(L("Scan plant label", "Bitki etiketi tara"))
+                            Button { add = true } label: {
+                                Image(systemName: "plus").font(.title.weight(.semibold)).frame(width: 56, height: 56)
+                                    .foregroundStyle(.white).background(forest, in: Circle())
+                            }.accessibilityLabel(L("Add plant", "Bitki ekle"))
+                        }.buttonStyle(GardenPressStyle()).padding(18)
                     }
                 }
-            }.navigationTitle(L("My plants", "Bitkilerim"))
-                .searchable(text: $query, prompt: L("Search plants", "Bitki ara"))
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) { if !grid && room == nil && query.isEmpty && sort == "manual" && !dueOnly && !favoriteOnly { EditButton() } }
-                    ToolbarItemGroup(placement: .topBarTrailing) {
+                if editing {
+                    HStack {
+                        Text(L("\(selected.count) selected", "\(selected.count) seçildi")).font(.subheadline.weight(.semibold))
+                        Spacer()
                         Menu {
-                            Picker(L("Sort", "Sırala"), selection: $sort) {
-                                Text(L("Manual", "Manuel")).tag("manual")
-                                Text(L("Name", "İsim")).tag("name")
-                                Text(L("Next check", "Sonraki kontrol")).tag("due")
-                                Text(L("Newest", "En yeni")).tag("new")
-                            }
-                            Toggle(L("Due only", "Yalnızca bekleyenler"), isOn: $dueOnly)
-                            Toggle(L("Favorites", "Favoriler"), isOn: $favoriteOnly)
+                            Button(L("Record watering", "Sulamayı kaydet")) { water = true }
+                            Button(L("Change room", "Odayı değiştir")) { roomName = ""; changeRoom = true }
                             Button(L("Bulk schedule", "Toplu plan düzenleme")) { bulkSchedule = true }
-                        } label: { Image(systemName: "line.3.horizontal.decrease.circle") }.accessibilityLabel(L("Sort and filter", "Sırala ve filtrele"))
-                        Button { scanLabel = true } label: { Image(systemName: "qrcode.viewfinder").font(.title3) }.accessibilityLabel(L("Scan plant label", "Bitki etiketi tara"))
-                        Button { grid.toggle() } label: { Image(systemName: grid ? "list.bullet" : "square.grid.2x2") }.accessibilityLabel(grid ? L("List view", "Liste görünümü") : L("Grid view", "Kart görünümü"))
-                        Button { add = true } label: { Image(systemName: "plus.circle.fill").font(.title2) }.accessibilityLabel(L("Add plant", "Bitki ekle"))
-                    }
-                }.sheet(isPresented: $add) { PlantEditor(plant: nil) }
+                            Button(L("Archive plant", "Bitkiyi arşivle"), role: .destructive) { archive = true }
+                        } label: { Label(L("Actions", "İşlemler"), systemImage: "ellipsis.circle") }.disabled(selected.isEmpty)
+                    }.padding(16).background(.regularMaterial)
+                }
+            }.background(gardenBackground).navigationTitle(L("My plants", "Bitkilerim"))
+                .searchable(text: $query, prompt: L("Search plants", "Bitki ara"))
+                .animation(reduceMotion ? nil : GardenMotion.soft, value: grid)
+                .animation(reduceMotion ? nil : GardenMotion.soft, value: filtered.map(\.id))
+                .onChange(of: filtered.map(\.id)) { _, ids in selected.formIntersection(Set(ids)) }
+                .sheet(isPresented: $add) { PlantEditor(plant: nil) }
                 .sheet(isPresented: $scanLabel) { NavigationStack { PlantLabelScanner() } }
                 .sheet(isPresented: $bulkSchedule) { NavigationStack { BulkScheduleView() } }
+                .alert(L("Change room", "Odayı değiştir"), isPresented: $changeRoom) {
+                    TextField(L("Room", "Oda"), text: $roomName)
+                    Button(L("Save", "Kaydet")) {
+                        if store.updateSelected(selected, room: roomName.trimmingCharacters(in: .whitespacesAndNewlines)) { finishEditing() }
+                    }
+                    Button(L("Cancel", "İptal"), role: .cancel) {}
+                }
+                .confirmationDialog(L("Have you already watered these plants?", "Bu bitkileri suladın mı?"), isPresented: $water, titleVisibility: .visible) {
+                    Button(L("Yes, record watering", "Evet, sulamayı kaydet")) { if store.waterSelected(selected) { finishEditing() } }
+                }
+                .confirmationDialog(L("Archive selected plants?", "Seçili bitkiler arşivlensin mi?"), isPresented: $archive, titleVisibility: .visible) {
+                    Button(L("Archive", "Arşivle"), role: .destructive) { if store.updateSelected(selected, archive: true) { finishEditing() } }
+                } message: { Text(L("History and photos are kept, but reminders stop.", "Geçmiş ve fotoğraflar korunur, bildirimler durur.")) }
         }
     }
-    private var roomPicker: some View {
-        Picker(L("Room", "Oda"), selection: $room) {
-            Text(L("All rooms", "Tüm odalar")).tag(String?.none)
-            ForEach(rooms, id: \.self) { Text($0).tag(Optional($0)) }
-        }.pickerStyle(.menu)
+    private var controls: some View {
+        HStack(spacing: 12) {
+            Menu {
+                Picker(L("Room", "Oda"), selection: $room) {
+                    Text(L("All rooms", "Tüm odalar")).tag(String?.none)
+                    ForEach(rooms, id: \.self) { Text($0).tag(Optional($0)) }
+                }
+                Picker(L("Species", "Tür"), selection: $species) {
+                    Text(L("All species", "Tüm türler")).tag(String?.none)
+                    ForEach(speciesNames, id: \.self) { Text($0).tag(Optional($0)) }
+                }
+                Picker(L("Health", "Sağlık"), selection: $health) {
+                    Text(L("All health states", "Tüm sağlık durumları")).tag(String?.none)
+                    ForEach(GardenHealth.allCases) { Text($0.title).tag(Optional($0.rawValue)) }
+                }
+                Picker(L("Sort", "Sırala"), selection: $sort) {
+                    Text(L("Manual", "Manuel")).tag("manual")
+                    Text(L("Name", "İsim")).tag("name")
+                    Text(L("Next check", "Sonraki kontrol")).tag("due")
+                    Text(L("Newest", "En yeni")).tag("new")
+                }
+                Toggle(L("Due only", "Yalnızca bekleyenler"), isOn: $dueOnly)
+                Toggle(L("Favorites", "Favoriler"), isOn: $favoriteOnly)
+                Button(L("Bulk schedule", "Toplu plan düzenleme")) { bulkSchedule = true }
+                Button(L("Reset filters", "Filtreleri sıfırla")) { room = nil; species = nil; health = nil; sort = "manual"; dueOnly = false; favoriteOnly = false }
+            } label: {
+                Label(filterCount == 0 ? L("Filter", "Filtrele") : L("Filter", "Filtrele") + " (\(filterCount))", systemImage: "line.3.horizontal.decrease.circle")
+                    .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Button { grid.toggle() } label: { Image(systemName: grid ? "list.bullet" : "square.grid.2x2").font(.title3).frame(width: 36, height: 36) }
+                .accessibilityLabel(grid ? L("List view", "Liste görünümü") : L("Grid view", "Kart görünümü"))
+            Button(editing ? L("Done", "Bitti") : L("Edit", "Düzenle")) {
+                withAnimation(reduceMotion ? nil : GardenMotion.soft) { if editing { finishEditing() } else { editing = true } }
+            }.font(.subheadline.weight(.semibold))
+        }.padding(10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18)).foregroundStyle(leaf)
     }
-    private var empty: some View {
-        GardenEmpty(symbol: "leaf", title: L("No plants", "Bitki bulunamadı"), message: L("Add a plant or change your filters.", "Bitki ekle veya filtreleri değiştir."))
+    @ViewBuilder private func plantItem(_ plant: Plant) -> some View {
+        if editing {
+            Button {
+                if selected.contains(plant.id) { selected.remove(plant.id) } else { selected.insert(plant.id) }
+            } label: {
+                tile(plant).overlay(alignment: .topTrailing) {
+                    Image(systemName: selected.contains(plant.id) ? "checkmark.circle.fill" : "circle")
+                        .font(.title2).foregroundStyle(leaf).padding(8).background(.regularMaterial, in: Circle()).padding(6)
+                }
+            }.buttonStyle(.plain)
+                .contextMenu {
+                    if canReorder {
+                        Button(L("Move earlier", "Yukarı taşı")) { store.movePlant(plant.id, offset: -1) }
+                        Button(L("Move later", "Aşağı taşı")) { store.movePlant(plant.id, offset: 1) }
+                    }
+                }
+                .accessibilityAddTraits(selected.contains(plant.id) ? .isSelected : [])
+        } else {
+            NavigationLink { PlantDetail(id: plant.id) } label: { tile(plant) }.buttonStyle(GardenPressStyle())
+        }
     }
+    @ViewBuilder private func tile(_ plant: Plant) -> some View {
+        if grid { PlantTile(plant: plant).foregroundStyle(.primary) }
+        else { PlantRow(plant: plant).padding(12).frame(maxWidth: .infinity, alignment: .leading).background(.background, in: RoundedRectangle(cornerRadius: 18)).foregroundStyle(.primary) }
+    }
+    private func finishEditing() { editing = false; selected.removeAll() }
 }
 struct PlantTile: View {
     @EnvironmentObject var store: PlantStore
@@ -1817,6 +1903,9 @@ struct GardenMetric: View {
 struct GardenStatsView: View {
     @EnvironmentObject var store: PlantStore
     var plantID: UUID? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var progress: Double = 0
+    @State private var section = "summary"
     @State private var period = 30
     @State private var includeDemo = true
     @State private var selection: Date?
@@ -1838,7 +1927,13 @@ struct GardenStatsView: View {
                     Text(L("90 days", "90 gün")).tag(90)
                     Text(L("All time", "Tümü")).tag(0)
                 }.pickerStyle(.segmented).onChange(of: period) { _, _ in selection = nil }
+                Picker(L("Statistics sections", "İstatistik bölümleri"), selection: $section) {
+                    Text(L("Summary", "Özet")).tag("summary")
+                    Text(L("Water", "Su")).tag("water")
+                    Text(L("Breakdown", "Dağılım")).tag("breakdown")
+                }.pickerStyle(.segmented)
                 if store.plants.contains(where: \.isDemo) { Toggle(L("Include test data", "Test verilerini dahil et"), isOn: $includeDemo).font(.subheadline) }
+                if section == "summary" {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 140))], spacing: 12) {
                     GardenMetric(title: L("Waterings", "Sulamalar"), value: "\(data.waterings)", symbol: "drop.fill", tint: .blue)
                     GardenMetric(title: L("Other care", "Diğer bakımlar"), value: "\(data.buckets.reduce(0) { $0 + $1.count } - data.waterings)", symbol: "checkmark.circle", tint: .orange)
@@ -1852,8 +1947,8 @@ struct GardenStatsView: View {
                             Label(L("No care in this period", "Bu dönemde bakım yok"), systemImage: "chart.bar.xaxis").foregroundStyle(.secondary).padding(.vertical, 24)
                         } else {
                             Chart(data.buckets) { bucket in
-                                BarMark(x: .value("Date", bucket.date, unit: period == 0 ? .month : .day), y: .value("Care", bucket.count)).foregroundStyle(leaf).cornerRadius(4)
-                            }.frame(height: 180).chartXSelection(value: $selection)
+                                BarMark(x: .value("Date", bucket.date, unit: period == 0 ? .month : .day), y: .value("Care", Double(bucket.count) * progress)).foregroundStyle(leaf).cornerRadius(4)
+                            }.frame(height: 180).chartYScale(domain: 0...max(1, Double(data.buckets.map(\.count).max() ?? 1))).chartXSelection(value: $selection)
                             if let selection, let nearest = data.buckets.min(by: { abs($0.date.timeIntervalSince(selection)) < abs($1.date.timeIntervalSince(selection)) }) {
                                 LabeledContent(nearest.date.formatted(date: .abbreviated, time: .omitted), value: "\(nearest.count)")
                             }
@@ -1861,18 +1956,22 @@ struct GardenStatsView: View {
                         }
                     }
                 }
+                }
+                if section == "water" {
                 GardenCard(tint: .blue) {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(L("Water usage", "Su kullanımı")).font(.title3.bold())
                         if data.measured > 0 {
                             Chart(data.buckets) { b in
-                                BarMark(x: .value("Date", b.date, unit: period == 0 ? .month : .day), y: .value(CareUnits.american ? "fl oz" : "mL", CareUnits.american ? b.ml / 29.5735295625 : b.ml)).foregroundStyle(Color.blue.opacity(0.75)).cornerRadius(4)
-                            }.frame(height: 150)
+                                BarMark(x: .value("Date", b.date, unit: period == 0 ? .month : .day), y: .value(CareUnits.american ? "fl oz" : "mL", (CareUnits.american ? b.ml / 29.5735295625 : b.ml) * progress)).foregroundStyle(Color.blue.opacity(0.75)).cornerRadius(4)
+                            }.frame(height: 150).chartYScale(domain: 0...max(1, (data.buckets.map(\.ml).max() ?? 1) / (CareUnits.american ? 29.5735295625 : 1)))
                             LabeledContent(L("Measured waterings", "Ölçülen sulamalar"), value: "\(data.measured)")
                         }
                         Text(L("Totals only include amounts you actually recorded.", "Toplam yalnızca gerçekten kaydettiğin miktarları içerir.")).font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                }
+                if section == "breakdown" {
                 GardenReportShare(data: data)
                 distribution(L("Care types", "Bakım türleri"), data.groups)
                 if plantID == nil { distribution(L("Rooms", "Odalar"), data.rooms) }
@@ -1884,8 +1983,16 @@ struct GardenStatsView: View {
                         }
                     }
                 }
+                }
             }.padding(18)
         }.background(gardenBackground).navigationTitle(L("Garden statistics", "Bahçe istatistikleri"))
+            .task(id: "\(period)-\(section)-\(includeDemo)") {
+                if reduceMotion { progress = 1; return }
+                progress = 0
+                try? await Task.sleep(for: .milliseconds(30))
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.45)) { progress = 1 }
+            }
     }
     private func distribution(_ title: String, _ items: [GardenInsights.Group]) -> some View {
         GardenCard {
@@ -1895,7 +2002,7 @@ struct GardenStatsView: View {
                 ForEach(items) { item in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack { Text(item.title).font(.subheadline); Spacer(); Text("\(item.count)").font(.headline) }
-                        ProgressView(value: Double(item.count), total: Double(max(1, items.reduce(0) { $0 + $1.count }))).tint(leaf)
+                        ProgressView(value: Double(item.count) * progress, total: Double(max(1, items.reduce(0) { $0 + $1.count }))).tint(leaf)
                     }.accessibilityElement(children: .combine)
                 }
             }
