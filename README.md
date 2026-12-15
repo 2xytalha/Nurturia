@@ -31,6 +31,10 @@ Discover a calmer way to care for your plants in our official introduction film,
 
 https://github.com/user-attachments/assets/47c1e74f-cb5e-4f60-a21d-f648a0f943aa
 
+## Fluid Experience (1.1.1 beta candidate)
+
+36 rotating welcome messages in all 12 language choices, localized dates, a compact attention queue, drag-to-reorder in both collection layouts, optional edge-swipe navigation and refined native animations. Includes the Experience Update’s photo journal, four-section plant detail, widgets and Shortcuts. TestFlight availability depends on Apple processing.
+
 ## How it works
 
 | Screen | What you can do |
