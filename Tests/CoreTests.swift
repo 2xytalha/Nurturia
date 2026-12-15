@@ -1,6 +1,22 @@
 import Foundation
 @main struct CoreTests {
     static func main() throws {
+        let greetingLanguages = Set(AppLanguage.choices.filter { $0 != "system" })
+        precondition(Set(GardenGreeting.phrases.keys) == greetingLanguages)
+        for (language, phrases) in GardenGreeting.phrases {
+            precondition(phrases.count == 36 && Set(phrases).count == 36)
+            precondition(phrases.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+            precondition(GardenGreeting.text(0, language: language) == phrases[0])
+        }
+        let suiteName = "NurturiaGreetingTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let cycle = (0..<36).map { _ in GardenGreeting.next(defaults: defaults) }
+        precondition(Set(cycle).count == 36)
+        precondition(GardenGreeting.next(defaults: defaults) != cycle.last)
+        let date = Date(timeIntervalSince1970: 1_797_331_200)
+        precondition(date.gardenFormatted(date: .long, time: .omitted, language: "tr") != date.gardenFormatted(date: .long, time: .omitted, language: "en"))
+        precondition(date.gardenFormatted(date: .long, time: .omitted, language: "ja") != date.gardenFormatted(date: .long, time: .omitted, language: "ar"))
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         let first = Date(timeIntervalSince1970: 1_800_000_000)
         func day(_ d: Int) -> Date { calendar.date(byAdding: .day, value: d, to: first)! }
