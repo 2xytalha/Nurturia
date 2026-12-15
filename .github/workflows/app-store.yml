@@ -5,6 +5,7 @@ on:
     paths:
       - 'PlantCare/**'
       - 'PlantCare.xcodeproj/**'
+      - 'NurturiaWidgets/**'
       - 'Tests/**'
       - 'scripts/app-store/**'
       - '.github/workflows/app-store.yml'
@@ -23,11 +24,11 @@ on:
       version:
         description: 'App Store marketing version (e.g. 1.0.2)'
         type: string
-        default: '1.0.3'
+        default: '1.1.0'
       build_number:
         description: 'Unused ascending App Store build number'
         type: string
-        default: '14'
+        default: '15'
 permissions:
   contents: read
 concurrency:
@@ -50,7 +51,7 @@ jobs:
           set -euo pipefail
           swiftc PlantCare/Models.swift Tests/CoreTests.swift -o "$RUNNER_TEMP/nurturia-core"
           "$RUNNER_TEMP/nurturia-core"
-          plutil -lint PlantCare/PrivacyInfo.xcprivacy
+          plutil -lint PlantCare/PrivacyInfo.xcprivacy NurturiaWidgets/PrivacyInfo.xcprivacy PlantCare/Nurturia.entitlements NurturiaWidgets/NurturiaWidgets.entitlements
           plutil -lint PlantCare/en.lproj/InfoPlist.strings PlantCare/tr.lproj/InfoPlist.strings
           python3 Tests/brand_check.py
           python3 Tests/app_store_audit.py
@@ -65,6 +66,8 @@ jobs:
           set -euo pipefail
           APP="$RUNNER_TEMP/StoreBuild/Build/Products/Release-iphoneos/PlantCare.app"
           test -f "$APP/PrivacyInfo.xcprivacy"
+          test -f "$APP/PlugIns/NurturiaWidgets.appex/NurturiaWidgets"
+          test -f "$APP/PlugIns/NurturiaWidgets.appex/PrivacyInfo.xcprivacy"
           test -f "$APP/tr.lproj/InfoPlist.strings"
           test -f "$APP/en.lproj/InfoPlist.strings"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")" = com.talhaates.nurturia
