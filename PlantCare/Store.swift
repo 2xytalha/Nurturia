@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import UserNotifications
 import ImageIO
+import WidgetKit
 
 enum GardenRoute: Equatable, Identifiable {
     case today, settings, backup, plant(UUID), photo(UUID), qr, newPlant, statistics
@@ -301,6 +302,7 @@ enum GardenRoute: Equatable, Identifiable {
         do {
             try JSONEncoder().encode([Plant]()).write(to: file, options: .atomic)
             plants = []
+            GardenWidgetStorage.clear()
             imageCache.removeAllObjects()
             for item in try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) where item != file {
                 try fm.removeItem(at: item)
@@ -327,8 +329,49 @@ enum GardenRoute: Equatable, Identifiable {
             if all || now.timeIntervalSince((try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? now) > 86400 { try? fm.removeItem(at: url) }
         }
     }
+    func publishWidgetSnapshot() {
+        guard !loadFailed, GardenWidgetStorage.root != nil else { return }
+        let active = activePlants.filter { !$0.isDemo }
+        let data = GardenInsights(plants: plants.filter { !$0.isDemo }, period: 14)
+        let snapshot = WidgetGardenSnapshot(
+            generatedAt: Date(), language: AppLanguage.code,
+            plants: active.enumerated().map { index, plant in
+                WidgetPlantSnapshot(id: plant.id, name: plant.name, room: plant.room, health: plant.status.rawValue, favorite: plant.favorite == true,
+                    nextCheck: plant.nextCheck, lastWatered: plant.lastWatered, pausedUntil: plant.pausedUntil,
+                    nextCareDates: (plant.carePlans ?? []).map(\.next) + (plant.customTasks ?? []).map(\.next),
+                    thumbnail: index < 40 ? image(plant.photo, thumbnail: true)?.jpegData(compressionQuality: 0.5) : nil)
+            },
+            days: data.buckets.map { WidgetGardenDay(date: $0.date, count: $0.count, ml: $0.ml) }, vacationUntil: vacationUntil
+        )
+        GardenWidgetStorage.write(snapshot)
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+    func applyWidgetActions() {
+        guard !loadFailed else { return }
+        let queued = GardenWidgetStorage.actions()
+        guard !queued.isEmpty else { return }
+        var updated = plants
+        var changed = false
+        var handled: [URL] = []
+        for (url, action) in queued {
+            guard let index = updated.firstIndex(where: { $0.id == action.plantID }),
+                  updated[index].isActive,
+                  !updated[index].isDemo else { handled.append(url); continue }
+            if updated[index].events.contains(where: { $0.id == action.id }) { handled.append(url); continue }
+            guard action.date <= Date(), Date().timeIntervalSince(action.date) <= 14 * 86400,
+                  updated[index].isDue(on: action.date),
+                  abs(updated[index].nextCheck.timeIntervalSince(action.expected)) < 1 else { handled.append(url); continue }
+            updated[index].water(on: action.date)
+            if let last = updated[index].events.indices.last { updated[index].events[last].id = action.id }
+            changed = true; handled.append(url)
+        }
+        if changed && !commit(updated) { return }
+        for url in handled { try? FileManager.default.removeItem(at: url) }
+        publishWidgetSnapshot()
+    }
     private var notificationTask: Task<Void, Never>?
     func refreshNotifications() {
+        publishWidgetSnapshot()
         let previous = notificationTask
         previous?.cancel()
         let snapshot = activePlants.filter(\.sendsReminders)
