@@ -365,7 +365,7 @@ struct TodayView: View {
                     Text(store.due.isEmpty ? (store.activePlants.isEmpty ? L("Your first plant awaits", "İlk bitkin seni bekliyor") : L("No soil checks due", "Bekleyen toprak kontrolü yok")) : L("Soil checks due", "Toprak kontrolü bekliyor")).font(.headline)
                 }
                 Spacer()
-                Image(systemName: store.due.isEmpty && !store.activePlants.isEmpty ? "checkmark.seal.fill" : "heart.circle.fill").font(.system(size: 54)).foregroundStyle(cream.opacity(0.85)).contentTransition(reduceMotion ? .identity : .symbolEffect(.replace)).accessibilityHidden(true)
+                Image(systemName: store.due.isEmpty && !store.activePlants.isEmpty ? "checkmark.seal.fill" : "heart.circle.fill").font(.system(size: 54)).foregroundStyle(cream.opacity(0.85)).contentTransition(reduceMotion ? .identity : .symbolEffect(.replace)).symbolEffect(.bounce, value: reduceMotion ? 0 : store.due.count).accessibilityHidden(true)
             }
             Group {
                 if store.activePlants.isEmpty {
@@ -1394,6 +1394,10 @@ struct GrowthSummary: View {
                         PointMark(x: .value("Date", event.date), y: .value(CareUnits.american ? "in" : "cm", CareUnits.american ? cm / 2.54 : cm)).foregroundStyle(leaf)
                     }
                 }.frame(height: 150).chartYAxisLabel(CareUnits.american ? "in" : "cm")
+                    .chartXAxis { AxisMarks { value in
+                        AxisGridLine(); AxisTick()
+                        AxisValueLabel { if let date = value.as(Date.self) { Text(date.formatted(.dateTime.month(.abbreviated).day().locale(Locale(identifier: AppLanguage.code)))) } }
+                    } }
                     .mask(alignment: .leading) { GeometryReader { geo in Rectangle().frame(width: geo.size.width * (reduceMotion ? 1 : chartReveal)) } }
                     .task(id: measurements.map(\.id)) {
                         if reduceMotion { chartReveal = 1; return }
@@ -2261,6 +2265,10 @@ struct GardenStatsView: View {
                             Chart(data.buckets) { b in
                                 BarMark(x: .value("Date", b.date, unit: period == 0 ? .month : .day), y: .value(CareUnits.american ? "fl oz" : "mL", (CareUnits.american ? b.ml / 29.5735295625 : b.ml) * progress)).foregroundStyle(Color.blue.opacity(0.75)).cornerRadius(4)
                             }.frame(height: 150).chartYScale(domain: 0...max(1, (data.buckets.map(\.ml).max() ?? 1) / (CareUnits.american ? 29.5735295625 : 1)))
+                            .chartXAxis { AxisMarks { value in
+                                AxisGridLine(); AxisTick()
+                                AxisValueLabel { if let date = value.as(Date.self) { Text(date.formatted(.dateTime.month(.abbreviated).day().locale(Locale(identifier: AppLanguage.code)))) } }
+                            } }
                             LabeledContent(L("Measured waterings", "Ölçülen sulamalar"), value: "\(data.measured)")
                         }
                         Text(L("Totals only include amounts you actually recorded.", "Toplam yalnızca gerçekten kaydettiğin miktarları içerir.")).font(.caption).foregroundStyle(.secondary)
@@ -2282,7 +2290,7 @@ struct GardenStatsView: View {
                 }
             }.padding(18)
         }.background(gardenBackground).navigationTitle(L("Garden statistics", "Bahçe istatistikleri"))
-            .task(id: "\(period)-\(section)-\(includeDemo)-\(data.waterings)-\(data.measured)-\(data.monthly)") {
+            .task(id: "\(period)-\(section)-\(includeDemo)-\(data.waterings)-\(data.measured)-\(data.monthly)-\(data.waterML)") {
                 if reduceMotion { progress = 1; return }
                 progress = 0
                 try? await Task.sleep(for: .milliseconds(30))
@@ -3277,6 +3285,7 @@ private struct GardenPageSwipe: ViewModifier {
                     .onChange(of: geometry.size.width) { _, value in width = value }
             } }
             .offset(x: reduceMotion ? 0 : displacement)
+            .animation(reduceMotion ? nil : GardenMotion.settle, value: displacement == 0)
             .simultaneousGesture(DragGesture(minimumDistance: 24)
                 .updating($displacement) { value, state, _ in
                     if qualifies(value) { state = min(64, max(-64, value.translation.width * 0.35)) }
