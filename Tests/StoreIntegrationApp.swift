@@ -62,6 +62,22 @@ import UIKit
         let replaced = try reopened.importBackup(recovery, replace: true)
         try check(replaced == 1 && reopened.plants.count == 1 && reopened.plant(first.id)?.name == changed.name, "confirmed replace")
         try check(reopened.image(reopened.plants.first?.photo) != nil, "restored photo is readable")
+        // A cover and a journal entry can reference the same JPEG. Removing either
+        // must not delete a file still referenced by the other.
+        try check(reopened.addJournalPhoto(first.id, data: data, note: "New leaf"), "journal photo save")
+        guard let journal = reopened.plant(first.id)?.events.last(where: { $0.kind == .photo }), let journalName = journal.photo else { throw Failure(description: "journal reference") }
+        try check(reopened.useCoverPhoto(first.id, eventID: journal.id), "use journal as cover")
+        try check(reopened.removePhoto(first.id, eventID: nil), "remove cover only")
+        try check(reopened.image(journalName) != nil, "shared journal photo retained")
+        try check(reopened.useCoverPhoto(first.id, eventID: journal.id), "restore shared cover")
+        try check(reopened.removePhoto(first.id, eventID: journal.id), "remove journal entry")
+        try check(reopened.image(journalName) != nil, "shared cover retained")
+        try check(reopened.removePhoto(first.id, eventID: nil), "remove final reference")
+        try check(reopened.photoURL(journalName) == nil, "unreferenced JPEG cleaned up")
+        let afterPhotoRemoval = try GardenBackup.decodePortable(reopened.makeBackup())
+        try check(afterPhotoRemoval.photos.isEmpty && afterPhotoRemoval.plants.count == 1, "backup remains valid after deletion")
+        try check(reopened.updateSelected([first.id], room: "Sunroom"), "bulk room change")
+        try check(PlantStore().plant(first.id)?.room == "Sunroom", "bulk room persisted")
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("PlantCare")
         let file = folder.appendingPathComponent("plants.json")
         let intact = try Data(contentsOf: file)
