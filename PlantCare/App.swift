@@ -24,7 +24,21 @@ import ImageIO
                 .environment(\.locale, Locale(identifier: AppLanguage.code))
                 .environment(\.layoutDirection, AppLanguage.code == "ar" ? .rightToLeft : .leftToRight)
                 .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
-                .onChange(of: scenePhase, initial: true) { _, phase in if phase == .active { store.refreshNotifications(); store.cleanExports(); if UserDefaults.standard.bool(forKey: "automaticLocalBackup") { _ = store.snapshot() } } }
+                .onChange(of: language) { _, _ in store.publishWidgetSnapshot() }
+                .onOpenURL { url in
+                    guard url.scheme?.lowercased() == "nurturia", let host = url.host?.lowercased() else { return }
+                    store.applyWidgetActions()
+                    switch host {
+                    case "today": store.pendingRoute = .today
+                    case "statistics": store.pendingRoute = .statistics
+                    case "qr": store.pendingRoute = .qr
+                    case "plant":
+                        if let id = UUID(uuidString: url.lastPathComponent) { store.pendingRoute = .plant(id) }
+                        else { store.pendingRoute = .today }
+                    default: break
+                    }
+                }
+                .onChange(of: scenePhase, initial: true) { _, phase in if phase == .active { store.applyWidgetActions(); store.refreshNotifications(); store.cleanExports(); if UserDefaults.standard.bool(forKey: "automaticLocalBackup") { _ = store.snapshot() } } }
         }
     }
 }
@@ -569,7 +583,10 @@ struct PlantEditor: View {
                             Text(L("Choose a photo", "Fotoğraf seç"))
                         }
                     }
-                    if UIImagePickerController.isSourceTypeAvailable(.camera) { Button { camera = true } label: { Label(L("Take photo", "Fotoğraf çek"), systemImage: "camera") } }
+                    if UIImagePickerController.isSourceTypeAvailable(.camera) { Button { camera = true } label: { Label(photoData == nil ? L("Take photo", "Fotoğraf çek") : L("Retake photo", "Yeniden çek"), systemImage: "camera") } }
+                    if draft.photo != nil || photoData != nil {
+                        Button(role: .destructive) { photoData = nil; item = nil; draft.photo = nil } label: { Label(L("Delete photo", "Fotoğrafı sil"), systemImage: "trash") }
+                    }
                     if draft.wished == true { Label(L("Wishlist entry", "İstek listesi kaydı"), systemImage: "heart").foregroundStyle(leaf) }
                     TextField(L("Plant name", "Bitki adı"), text: $draft.name)
                     TextField(L("Species (optional)", "Tür (isteğe bağlı)"), text: $draft.species)
@@ -889,7 +906,10 @@ struct LibraryView: View {
     @AppStorage("favoriteSpecies") private var favorites = ""
     private var favoriteIDs: Set<String> { Set(favorites.split(separator: ",").map(String.init)) }
     private var filtered: [Species] {
-        Species.all.filter { s in (category == nil || s.category == category) && (!favoritesOnly || favoriteIDs.contains(s.id)) && (query.isEmpty || [s.en,s.tr,s.scientific].contains { $0.localizedCaseInsensitiveContains(query) }) }.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+        Species.all.filter { s in
+            (category == nil || s.category == category) && (!favoritesOnly || favoriteIDs.contains(s.id)) &&
+            (query.isEmpty || [s.name, s.en, s.tr, s.scientific].contains { $0.localizedCaseInsensitiveContains(query) })
+        }.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
     }
     private func toggle(_ id: String) {
         var ids = favoriteIDs
@@ -903,27 +923,27 @@ struct LibraryView: View {
                 Text(L("Starting intervals are reminders to inspect the soil, not fixed watering prescriptions.", "Başlangıç aralıkları sabit sulama talimatı değil, toprağı kontrol etme hatırlatmalarıdır.")).font(.subheadline).foregroundStyle(.secondary)
             }
             Section {
-                Picker(L("Category", "Kategori"), selection: $category) {
+                Picker(selection: $category) {
                     Text(L("All", "Tümü")).tag(PlantCategory?.none)
                     ForEach(PlantCategory.allCases) { c in Text(c.title).tag(Optional(c)) }
-                }
-                Toggle(L("Favorites", "Favoriler"), isOn: $favoritesOnly)
+                } label: { Label(L("Category", "Kategori"), systemImage: "line.3.horizontal.decrease.circle") }
+                Toggle(isOn: $favoritesOnly) { Label(L("Favorites", "Favoriler"), systemImage: "heart") }
             }
             if filtered.isEmpty { GardenEmpty(symbol: "magnifyingglass", title: L("No results", "Sonuç yok"), message: L("Try another search.", "Başka bir arama dene.")) }
-            Section(L("\(filtered.count) plants", "\(filtered.count) bitki")) {
+            Section("\(filtered.count.formatted()) " + L("plants", "bitki")) {
                 ForEach(filtered) { species in
-                    VStack(alignment: .leading, spacing: 7) {
-                        HStack {
-                            Text(species.name).font(.headline)
-                            Spacer()
-                            Button { toggle(species.id) } label: { Image(systemName: favoriteIDs.contains(species.id) ? "heart.fill" : "heart").foregroundStyle(leaf) }.buttonStyle(.plain).accessibilityLabel(L("Toggle favorite", "Favori durumunu değiştir"))
+                    HStack(spacing: 10) {
+                        NavigationLink {
+                            SpeciesLibraryDetail(species: species, onSelect: onSelect)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(species.name).font(.headline)
+                                if species.name != species.scientific { Text(species.scientific).italic().font(.caption).foregroundStyle(.secondary) }
+                                Text(species.category.title + " · " + species.difficulty).font(.caption).foregroundStyle(.secondary)
+                            }.padding(.vertical, 3)
                         }
-                        Text(species.category.title + " · " + species.difficulty).font(.caption).foregroundStyle(.secondary)
-                        Text(species.scientific).italic().font(.subheadline).foregroundStyle(.secondary)
-                        SpeciesGuide(species: species)
-                        Label(L("Initial soil check: \(species.checkDays) days", "İlk kontrol aralığı: \(species.checkDays) gün"), systemImage: "calendar").font(.caption)
-                        if let onSelect { Button(L("Select", "Seç")) { onSelect(species) }.buttonStyle(.bordered) }
-                    }.padding(.vertical, 7)
+                        Button { toggle(species.id) } label: { Image(systemName: favoriteIDs.contains(species.id) ? "heart.fill" : "heart").foregroundStyle(leaf) }.buttonStyle(.borderless).accessibilityLabel(L("Toggle favorite", "Favori durumunu değiştir"))
+                    }
                 }
             }
             Section(L("Learn more", "Daha fazla bilgi")) {
@@ -931,9 +951,28 @@ struct LibraryView: View {
                 Link(L("Watering houseplants • UMN Extension", "Ev bitkilerinde sulama • UMN Extension"), destination: URL(string: "https://extension.umn.edu/garden-and-home/yard-and-garden/gardening-in-minnesota/watering-houseplants")!)
                 Link(L("Pet toxicity database • ASPCA", "Evcil hayvan toksisite veri tabanı • ASPCA"), destination: URL(string: "https://www.aspca.org/pet-care/animal-poison-control/toxic-and-non-toxic-plants")!)
             }
-        }.navigationTitle(L("Plant library", "Bitki kütüphanesi")).searchable(text: $query, prompt: L("Name or scientific name", "Bitki adı veya bilimsel adı"))
+        }.scrollContentBackground(.hidden).background(gardenBackground).navigationTitle(L("Plant library", "Bitki kütüphanesi")).searchable(text: $query, prompt: L("Name or scientific name", "Bitki adı veya bilimsel adı"))
     }
 }
+struct SpeciesLibraryDetail: View {
+    let species: Species
+    let onSelect: ((Species) -> Void)?
+    var body: some View {
+        List {
+            Section {
+                Text(species.name).font(.title2.bold())
+                if species.name != species.scientific { Text(species.scientific).italic().foregroundStyle(.secondary) }
+                Text(species.category.title + " · " + species.difficulty).font(.subheadline)
+                Label(L("Initial soil check", "İlk kontrol aralığı") + ": \(species.checkDays.formatted()) " + L("days", "gün"), systemImage: "calendar")
+                if let onSelect {
+                    Button { onSelect(species) } label: { Label(L("Select", "Seç"), systemImage: "checkmark.circle") }.buttonStyle(.borderedProminent)
+                }
+            }
+            Section(L("Plant guide", "Bitki rehberi")) { SpeciesGuide(species: species) }
+        }.scrollContentBackground(.hidden).background(gardenBackground).navigationTitle(species.name).navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 struct SettingsView: View {
     @EnvironmentObject var store: PlantStore
     @AppStorage("remindersEnabled") private var reminders = false
@@ -980,6 +1019,21 @@ struct SettingsView: View {
                         Label(L("Vacation mode", "Tatil modu"), systemImage: "suitcase.rolling")
                         if store.vacationActive { Spacer(); Text(L("On", "Açık")).font(.caption).foregroundStyle(leaf) }
                     }
+                    NavigationLink {
+                        Form {
+                            Section {
+                                Label(L("Widgets", "Araç takımları"), systemImage: "rectangle.grid.2x2").font(.headline)
+                                Text(L("Touch and hold the Home Screen, choose Add Widget, then search for Nurturia.", "Ana ekrana basılı tut, araç takımı ekle seçeneğine dokun ve Nurturia'yı ara."))
+                                Text(L("Lock Screen widgets can be added while editing the Lock Screen.", "Kilit ekranını düzenlerken Nurturia araç takımlarını ekleyebilirsin."))
+                                Text(L("On iOS 18 and later, add QR scanning and daily care controls in Control Center.", "iOS 18 ve sonrasında Denetim Merkezi'ne QR tarama ve günlük bakım kontrollerini ekleyebilirsin."))
+                                Text(L("A widget can queue completed watering; open Nurturia to sync the recorded action.", "Araç takımı tamamlanmış sulamayı sıraya alabilir; kaydı eşitlemek için Nurturia'yı aç.")).foregroundStyle(.secondary)
+                            }
+                            Section(L("Status", "Durum")) {
+                                Label(GardenWidgetStorage.root != nil ? L("Shared garden available", "Paylaşılan bahçe hazır") : L("Widget data unavailable with this signature", "Bu imzayla widget verisi kullanılamıyor"), systemImage: GardenWidgetStorage.root != nil ? "checkmark.circle" : "exclamationmark.triangle")
+                                Button { store.applyWidgetActions(); store.publishWidgetSnapshot() } label: { Label(L("Refresh widgets", "Widget'ları yenile"), systemImage: "arrow.clockwise") }
+                            }
+                        }.scrollContentBackground(.hidden).background(gardenBackground).navigationTitle(L("Widgets", "Widget'lar"))
+                    } label: { Label(L("Widgets", "Widget'lar"), systemImage: "rectangle.grid.2x2") }
                     NavigationLink { SavedGardenView(wishlist: true) } label: { Label(L("Wishlist", "İstek listesi"), systemImage: "heart") }
                     NavigationLink { SavedGardenView(wishlist: false) } label: { Label(L("Plant archive", "Bitki arşivi"), systemImage: "archivebox") }
                     NavigationLink {
