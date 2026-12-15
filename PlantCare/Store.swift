@@ -5,13 +5,14 @@ import ImageIO
 import WidgetKit
 
 enum GardenRoute: Equatable, Identifiable {
-    case today, settings, backup, plant(UUID), photo(UUID), qr, newPlant, statistics
+    case today, settings, backup, plant(UUID), care(UUID), photo(UUID), qr, newPlant, statistics
     var id: String {
         switch self {
         case .today: "today"
         case .settings: "settings"
         case .backup: "backup"
         case .plant(let id): "plant-\(id)"
+        case .care(let id): "care-\(id)"
         case .photo(let id): "photo-\(id)"
         case .qr: "qr"
         case .newPlant: "newPlant"
@@ -358,7 +359,7 @@ enum GardenRoute: Equatable, Identifiable {
                   updated[index].isActive,
                   !updated[index].isDemo else { handled.append(url); continue }
             if updated[index].events.contains(where: { $0.id == action.id }) { handled.append(url); continue }
-            guard action.date <= Date(), Date().timeIntervalSince(action.date) <= 14 * 86400,
+            guard action.date <= Date(),
                   updated[index].isDue(on: action.date),
                   abs(updated[index].nextCheck.timeIntervalSince(action.expected)) < 1 else { handled.append(url); continue }
             updated[index].water(on: action.date)
@@ -431,15 +432,20 @@ enum GardenRoute: Equatable, Identifiable {
         var waterCounts: [Date: Int] = [:]
         var waterPlants: [Date: [Plant]] = [:]
         var careCounts: [Date: Int] = [:]
+        var carePlants: [Date: Set<UUID>] = [:]
         for p in plants {
             let waterDay = Vacation.notificationDay(p.scheduled(p.nextCheck, calendar: cal), earliest: firstDay, until: vacationUntil, calendar: cal)
             waterCounts[waterDay, default: 0] += 1
             waterPlants[waterDay, default: []].append(p)
             for plan in p.carePlans ?? [] {
-                careCounts[Vacation.notificationDay(p.scheduled(plan.next, calendar: cal), earliest: firstDay, until: vacationUntil, calendar: cal), default: 0] += 1
+                let day = Vacation.notificationDay(p.scheduled(plan.next, calendar: cal), earliest: firstDay, until: vacationUntil, calendar: cal)
+                careCounts[day, default: 0] += 1
+                carePlants[day, default: []].insert(p.id)
             }
             for task in p.customTasks ?? [] {
-                careCounts[Vacation.notificationDay(p.scheduled(task.next, calendar: cal), earliest: firstDay, until: vacationUntil, calendar: cal), default: 0] += 1
+                let day = Vacation.notificationDay(p.scheduled(task.next, calendar: cal), earliest: firstDay, until: vacationUntil, calendar: cal)
+                careCounts[day, default: 0] += 1
+                carePlants[day, default: []].insert(p.id)
             }
         }
         for day in Set(waterCounts.keys).union(careCounts.keys).sorted().prefix(60) {
@@ -452,7 +458,11 @@ enum GardenRoute: Equatable, Identifiable {
             if water > 0 { messages.append(L("\(water) soil checks", "\(water) toprak kontrolü")) }
             if care > 0 { messages.append(L("\(care) other care checks", "\(care) diğer bakım kontrolü")) }
             content.body = messages.joined(separator: " · ") + ". " + L("Act only if needed.", "Yalnızca ihtiyaç varsa bakım yap.")
+            let ids = Set((waterPlants[day] ?? []).map(\.id)).union(carePlants[day] ?? [])
             content.userInfo = ["route": "today"]
+            if ids.count == 1, let id = ids.first {
+                content.userInfo = ["route": care > 0 ? "care" : "plant", "plantID": id.uuidString]
+            }
             if water == 1 && care == 0, let plant = waterPlants[day]?.first {
                 content.body = L("Check \(plant.name)'s soil. Record watering only if you already watered it.", "\(plant.name) bitkisinin toprağını kontrol et. Yalnızca gerçekten suladıysan kaydet.")
                 content.categoryIdentifier = QuickCare.category
@@ -476,6 +486,7 @@ final class PlantNotificationDelegate: NSObject, UNUserNotificationCenterDelegat
         let identifier = request.identifier
         let id = (request.content.userInfo["plantID"] as? String).flatMap(UUID.init(uuidString:))
         let expected = request.content.userInfo["expected"] as? Double
+        let route = request.content.userInfo["route"] as? String
         Task { @MainActor in
             defer { completionHandler() }
             let store = PlantStore.shared
@@ -484,7 +495,7 @@ final class PlantNotificationDelegate: NSObject, UNUserNotificationCenterDelegat
                 case "nurturia.test": store.pendingRoute = .settings
                 case "nurturia.backup": store.pendingRoute = .backup
                 default:
-                    if let id, store.plant(id)?.isActive == true { store.pendingRoute = .plant(id) }
+                    if let id, store.plant(id)?.isActive == true { store.pendingRoute = route == "care" ? .care(id) : .plant(id) }
                     else { store.pendingRoute = .today }
                 }
             } else if (action == QuickCare.watered || action == QuickCare.tomorrow), let id, let expected {
