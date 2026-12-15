@@ -25,6 +25,10 @@ Nurturia bitkilerini, bakım takvimini ve büyüme anılarını doğal, sakin bi
 | :---: | :---: | :---: |
 | Çevrimdışı bitki kütüphanesi | Uygulama içinden değiştir | Ücretsiz ve hesapsız |
 
+## Fluid Experience (1.1.1 beta adayı)
+
+12 dilde 36 değişken karşılama metni, seçilen dile uygun tarihler, kısa bakım listesi, iki görünümde sürükle-bırak sıralama, isteğe bağlı kenardan kaydırmalı gezinme ve geliştirilmiş native animasyonlar. Experience Update ile gelen fotoğraf günlüğü, dört bölümlü bitki detayı, widget ve Kestirmeler de dahildir. TestFlight erişimi Apple'ın işlemesine bağlıdır.
+
 ## Nasıl kullanılır?
 
 | Ekran | Yapabileceklerin |
