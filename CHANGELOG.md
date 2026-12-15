@@ -1,3 +1,9 @@
+## 1.1.1 — Fluid Experience
+
+- EN: Fluid Experience: 36 rotating welcome messages in all 12 languages, explicit localized dates in the dashboard, history, charts and widgets, three visible attention tasks with expandable remaining tasks, native long-press drag-and-drop ordering in both collection layouts, optional edge-swipe navigation for main tabs and plant sections, and more responsive native motion. Existing data and backup formats are unchanged.
+- TR: Fluid Experience: 12 dilde 36 dönüşümlü karşılama metni, ana ekran, geçmiş, grafik ve widget tarihlerinde seçilen dilin kullanılması, ilk üç bakım görevi ve genişletilebilir kalan görevler, liste ve kart görünümünde basılı tutarak sürükle-bırak sıralama, ana sekmeler ve bitki bölümlerinde isteğe bağlı kenardan kaydırmalı gezinme ve daha akıcı native hareketler. Mevcut veriler ve yedek formatı değişmedi.
+- TestFlight candidate; unsigned preview remains separate from the stable shared source. Device verification and Apple processing are required. / TestFlight adayı; imzasız ön sürüm ortak kararlı kaynaktan ayrı tutulur. Cihaz doğrulaması ve Apple işlemesi gereklidir.
+
 ## 1.1.0 — Experience Update (preview)
 
 - EN: A redesigned plant detail with Overview, Care, Growth and Info; full-screen photo journal, preview, retake and safe deletion; unified collection filters, editing and matching backgrounds; animated statistics; notification navigation; nine shortcuts; six widgets, Lock Screen variants and Control Center controls; expanded localization.
