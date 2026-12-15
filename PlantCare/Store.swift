@@ -3,7 +3,24 @@ import UIKit
 import UserNotifications
 import ImageIO
 
+enum GardenRoute: Equatable, Identifiable {
+    case today, settings, backup, plant(UUID), photo(UUID), qr, newPlant, statistics
+    var id: String {
+        switch self {
+        case .today: "today"
+        case .settings: "settings"
+        case .backup: "backup"
+        case .plant(let id): "plant-\(id)"
+        case .photo(let id): "photo-\(id)"
+        case .qr: "qr"
+        case .newPlant: "newPlant"
+        case .statistics: "statistics"
+        }
+    }
+}
+
 @MainActor final class PlantStore: ObservableObject {
+    @Published var pendingRoute: GardenRoute?
     static let shared = PlantStore()
     @Published private(set) var plants: [Plant] = []
     @Published var errorMessage: String?
@@ -46,9 +63,12 @@ import ImageIO
         } catch { errorMessage = L("Changes could not be saved.", "Değişiklikler kaydedilemedi."); return false }
     }
     @discardableResult func save(_ plant: Plant) -> Bool {
+        let oldNames = Set(self.plant(plant.id).map { GardenBackup.photoNames([$0]) } ?? [])
         var updated = plants
         if let i = updated.firstIndex(where: { $0.id == plant.id }) { updated[i] = plant } else { updated.append(plant) }
-        return commit(updated)
+        guard commit(updated) else { return false }
+        discardUnusedPhotos(oldNames)
+        return true
     }
     @discardableResult func bulkSchedule(_ ids: Set<UUID>, interval: Int, adaptive: Bool) -> Bool {
         guard !ids.isEmpty, (1...90).contains(interval) else { return false }
@@ -66,8 +86,29 @@ import ImageIO
     func remove(_ id: UUID) {
         guard let old = plant(id), commit(plants.filter { $0.id != id }) else { return }
         let files = Set(([old.photo] + old.events.map(\.photo)).compactMap { $0 })
+        discardUnusedPhotos(files)
+    }
+    private func discardUnusedPhotos(_ candidates: Set<String>) {
         let stillUsed = GardenBackup.photoNames(plants)
-        for name in files.subtracting(stillUsed) where GardenBackup.validPhotoName(name) { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
+        for name in candidates.subtracting(stillUsed) where GardenBackup.validPhotoName(name) {
+            imageCache.removeObject(forKey: name as NSString)
+            imageCache.removeObject(forKey: (name + "-thumb") as NSString)
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
+    @discardableResult func removePhoto(_ id: UUID, eventID: UUID?) -> Bool {
+        guard var p = plant(id) else { return false }
+        if let eventID {
+            guard let index = p.events.firstIndex(where: { $0.id == eventID && $0.photo != nil }) else { return false }
+            if p.events[index].kind == .photo { p.events.remove(at: index) }
+            else { p.events[index].photo = nil }
+        } else { p.photo = nil }
+        return save(p)
+    }
+    @discardableResult func useCoverPhoto(_ id: UUID, eventID: UUID) -> Bool {
+        guard var p = plant(id), let name = p.events.first(where: { $0.id == eventID })?.photo, photoURL(name) != nil else { return false }
+        p.photo = name
+        return save(p)
     }
     func water(_ id: UUID, milliliters: Double? = nil) { guard var p = plant(id), p.isActive else { return }; p.water(milliliters: milliliters); save(p) }
     func archive(_ id: UUID, reason: String) {
@@ -164,10 +205,11 @@ import ImageIO
             return true
         } catch { return false }
     }
-    func addJournalPhoto(_ id: UUID, data: Data) {
-        guard var p = plant(id), let name = storePhoto(data) else { return }
-        p.events.append(.init(date: Date(), kind: .photo, photo: name))
-        if !save(p) { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
+    @discardableResult func addJournalPhoto(_ id: UUID, data: Data, date: Date = Date(), note: String = "") -> Bool {
+        guard date <= Date(), var p = plant(id), p.isActive, let name = storePhoto(data) else { return false }
+        p.events.append(.init(date: date, kind: .photo, photo: name, userNote: note.isEmpty ? nil : note))
+        guard save(p) else { discardUnusedPhotos([name]); return false }
+        return true
     }
     func makeBackup() throws -> Data {
         guard !loadFailed else { throw BackupError.invalidData }
@@ -351,10 +393,11 @@ import ImageIO
             if water > 0 { messages.append(L("\(water) soil checks", "\(water) toprak kontrolü")) }
             if care > 0 { messages.append(L("\(care) other care checks", "\(care) diğer bakım kontrolü")) }
             content.body = messages.joined(separator: " · ") + ". " + L("Act only if needed.", "Yalnızca ihtiyaç varsa bakım yap.")
+            content.userInfo = ["route": "today"]
             if water == 1 && care == 0, let plant = waterPlants[day]?.first {
                 content.body = L("Check \(plant.name)'s soil. Record watering only if you already watered it.", "\(plant.name) bitkisinin toprağını kontrol et. Yalnızca gerçekten suladıysan kaydet.")
                 content.categoryIdentifier = QuickCare.category
-                content.userInfo = ["plantID": plant.id.uuidString, "expected": plant.nextCheck.timeIntervalSince1970]
+                content.userInfo = ["route": "plant", "plantID": plant.id.uuidString, "expected": plant.nextCheck.timeIntervalSince1970]
             }
             content.sound = .default
             let request = UNNotificationRequest(identifier: "plantcare.\(Int(day.timeIntervalSince1970))", content: content, trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false))
@@ -365,15 +408,29 @@ import ImageIO
 
 
 final class PlantNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound] }
-    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound])
+    }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         let action = response.actionIdentifier
-        guard action == QuickCare.watered || action == QuickCare.tomorrow,
-              let raw = response.notification.request.content.userInfo["plantID"] as? String,
-              let id = UUID(uuidString: raw),
-              let expected = response.notification.request.content.userInfo["expected"] as? Double else { return }
-        await MainActor.run {
-            PlantStore.shared.applyQuickCare(action: action, plantID: id, expected: Date(timeIntervalSince1970: expected))
+        let request = response.notification.request
+        let identifier = request.identifier
+        let id = (request.content.userInfo["plantID"] as? String).flatMap(UUID.init(uuidString:))
+        let expected = request.content.userInfo["expected"] as? Double
+        Task { @MainActor in
+            defer { completionHandler() }
+            let store = PlantStore.shared
+            if action == UNNotificationDefaultActionIdentifier {
+                switch identifier {
+                case "nurturia.test": store.pendingRoute = .settings
+                case "nurturia.backup": store.pendingRoute = .backup
+                default:
+                    if let id, store.plant(id)?.isActive == true { store.pendingRoute = .plant(id) }
+                    else { store.pendingRoute = .today }
+                }
+            } else if (action == QuickCare.watered || action == QuickCare.tomorrow), let id, let expected {
+                store.applyQuickCare(action: action, plantID: id, expected: Date(timeIntervalSince1970: expected))
+            }
         }
     }
 }
