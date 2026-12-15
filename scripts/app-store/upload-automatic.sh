@@ -23,6 +23,22 @@ test -f "$APP/PrivacyInfo.xcprivacy"
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")" = com.talhaates.nurturia
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Info.plist")" = "$APP_VERSION"
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$APP/Info.plist")" = "$BUILD_NUMBER"
+EXT="$APP/PlugIns/NurturiaWidgets.appex"
+test -f "$EXT/NurturiaWidgets"
+test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$EXT/Info.plist")" = com.talhaates.nurturia.widgets
+test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$EXT/Info.plist")" = "$APP_VERSION"
+test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$EXT/Info.plist")" = "$BUILD_NUMBER"
+# Check that both signed targets carry the shared group; never strip entitlements to force upload.
+codesign --verify --deep --strict "$APP"
+codesign -d --entitlements :- "$APP" > "$WORK/app-entitlements.plist"
+codesign -d --entitlements :- "$EXT" > "$WORK/widget-entitlements.plist"
+python3 - "$WORK/app-entitlements.plist" "$WORK/widget-entitlements.plist" <<'PY'
+import plistlib, sys
+for path in sys.argv[1:]:
+    with open(path, "rb") as f:
+        groups = plistlib.load(f).get("com.apple.security.application-groups", [])
+    assert "group.com.talhaates.nurturia" in groups, "App Groups must be enabled for both app and widget identifiers"
+PY
 python3 - "$WORK/ExportOptions.plist" <<'PY'
 import os, sys, plistlib
 with open(sys.argv[1],"wb") as f:
