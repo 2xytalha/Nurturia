@@ -1,3 +1,10 @@
+## 1.1.0 — Experience Update (preview)
+
+- EN: A redesigned plant detail with Overview, Care, Growth and Info; full-screen photo journal, preview, retake and safe deletion; unified collection filters, editing and matching backgrounds; animated statistics; notification navigation; nine shortcuts; six widgets, Lock Screen variants and Control Center controls; expanded localization.
+- TR: Genel, Bakım, Gelişim ve Bilgi bölümleriyle yeni bitki detayı; tam ekran fotoğraf günlüğü, önizleme, yeniden çekme ve güvenli silme; birleşik filtreler, düzenleme ve tutarlı arka planlar; animasyonlu istatistikler; bildirim yönlendirmeleri; dokuz kestirme; altı widget, kilit ekranı ve Denetim Merkezi kontrolleri; genişletilmiş çeviriler.
+- Preview only: physical device verification required. App Group support depends on signing. Widget watering actions sync when the app next opens. Remaining legacy strings and unverified regional plant names are not fully localized (scientific-name fallback).
+- No TestFlight upload or stable source update for this preview.
+
 ## 1.1.0 — Experience Update (device-test candidate)
 - Experience update: reorganized plant details, compact library and statistics screens, unified plant filters, grid/list editing, photo previews and journal management, notification routing, nine Shortcuts, six home-screen widget types with lock-screen sizes and Control Center controls, and expanded plant-library translations. Physical device validation is required. Widget data requires App Groups; the other ten languages still have some English fallbacks.
 - Deneyim güncellemesi: dört bölümlü bitki detayları, daha düzenli kütüphane ve istatistikler, birleşik filtreleme, kart/liste düzenleme, fotoğraf önizleme ve günlük yönetimi, bildirim yönlendirmesi, dokuz kestirme, altı ana ekran widget türü, kilit ekranı ve Denetim Merkezi kontrolleri, genişletilmiş bitki kütüphanesi çevirileri. Gerçek cihaz testi gereklidir. Widget verileri App Groups yetkisi gerektirir; diğer on dilde bazı İngilizce geri dönüşler devam eder.
