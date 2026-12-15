@@ -174,7 +174,7 @@ struct GardenWidgetView: View {
                         VStack(spacing: 2) {
                             Spacer(minLength: 0)
                             RoundedRectangle(cornerRadius: 3).fill(accent.opacity(0.75)).frame(height: max(2, CGFloat(day.count) / CGFloat(peak) * 44))
-                            Text(day.date.formatted(.dateTime.weekday(.narrow))).font(.system(size: 9)).foregroundStyle(.secondary)
+                            Text(day.date.formatted(.dateTime.weekday(.narrow).locale(Locale(identifier: entry.language)))).font(.system(size: 9)).foregroundStyle(.secondary)
                         }.frame(maxWidth: 15)
                     }
                 }.frame(height: 60)
@@ -214,8 +214,8 @@ struct GardenWidgetView: View {
                     }
                 }
                 Spacer(minLength: 0)
-                Label(plant.due(entry.date) ? entry.text("Check the soil", "Toprağını kontrol et") : plant.nextCheck.formatted(date: .abbreviated, time: .omitted), systemImage: "drop").font(.caption.weight(.semibold)).foregroundStyle(accent)
-                if family == .systemMedium, let last = plant.lastWatered { Text(entry.text("Last watered", "Son sulama") + ": " + last.formatted(date: .abbreviated, time: .omitted)).font(.caption2).foregroundStyle(.secondary) }
+                Label(plant.due(entry.date) ? entry.text("Check the soil", "Toprağını kontrol et") : plant.nextCheck.gardenFormatted(date: .abbreviated, time: .omitted, language: entry.language), systemImage: "drop").font(.caption.weight(.semibold)).foregroundStyle(accent)
+                if family == .systemMedium, let last = plant.lastWatered { Text(entry.text("Last watered", "Son sulama") + ": " + last.gardenFormatted(date: .abbreviated, time: .omitted, language: entry.language)).font(.caption2).foregroundStyle(.secondary) }
             } else {
                 Text(entry.text("No plants", "Bitki bulunamadı")).font(.subheadline)
             }
