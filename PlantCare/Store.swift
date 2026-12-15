@@ -121,6 +121,22 @@ enum GardenRoute: Equatable, Identifiable {
     func saveLight(_ id: UUID, observation: LightObservation) {
         guard var p = plant(id) else { return }; p.lightObservation = observation.rawValue; save(p)
     }
+    @discardableResult func updateSelected(_ ids: Set<UUID>, room: String? = nil, archive: Bool = false) -> Bool {
+        guard !ids.isEmpty else { return false }
+        var updated = plants
+        for i in updated.indices where ids.contains(updated[i].id) && updated[i].isActive {
+            if let room { updated[i].room = room }
+            if archive { updated[i].archivedAt = Date(); updated[i].archiveReason = "" }
+        }
+        return commit(updated)
+    }
+    func movePlant(_ id: UUID, offset: Int) {
+        var active = activePlants
+        guard let from = active.firstIndex(where: { $0.id == id }), active.indices.contains(from + offset) else { return }
+        active.swapAt(from, from + offset)
+        var iterator = active.makeIterator()
+        _ = commit(plants.map { $0.isActive ? (iterator.next() ?? $0) : $0 })
+    }
     func moveActive(from: IndexSet, to: Int) {
         var reordered = activePlants
         reordered.move(fromOffsets: from, toOffset: to)
