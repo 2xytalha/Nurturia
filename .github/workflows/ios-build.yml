@@ -51,7 +51,7 @@ jobs:
           "$RUNNER_TEMP/plantcare-tests"
       - name: Validate privacy and brand resources
         run: |
-          plutil -lint PlantCare/PrivacyInfo.xcprivacy NurturiaWidgets/PrivacyInfo.xcprivacy PlantCare/Nurturia.entitlements NurturiaWidgets/NurturiaWidgets.entitlements NurturiaWidgets/PrivacyInfo.xcprivacy PlantCare/Nurturia.entitlements NurturiaWidgets/NurturiaWidgets.entitlements
+          plutil -lint PlantCare/Info.plist PlantCare/PrivacyInfo.xcprivacy NurturiaWidgets/PrivacyInfo.xcprivacy PlantCare/Nurturia.entitlements NurturiaWidgets/NurturiaWidgets.entitlements
           python3 Tests/app_store_audit.py
           python3 Tests/brand_check.py
           if grep -R 'PLANTCARE_DEMO_TOOLS' PlantCare PlantCare.xcodeproj; then echo "Demo compilation flag remains"; exit 1; fi
@@ -88,7 +88,6 @@ jobs:
           VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Info.plist")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - name: Storage integration on iPhone simulator
-        if: github.ref == 'refs/heads/release/experience-1.1'
         run: bash Tests/run_store_integration.sh
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
@@ -131,13 +130,8 @@ jobs:
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           unzip -tq ipa/PlantCare-unsigned.ipa
           tag="v$VERSION"
-          flags=(--latest)
-          if [[ "$GITHUB_REF" == refs/heads/release/experience-1.1 ]]; then
-            tag="v$VERSION-preview.${GITHUB_RUN_NUMBER}"
-            flags=(--prerelease --latest=false)
-          fi
           RELEASE_FLAGS=(--latest)
-          if [[ "$GITHUB_REF" == "refs/heads/release/experience-1.1" ]]; then
+          if [[ "$GITHUB_REF" == "refs/heads/release/experience-1.1" || "$VERSION" == "1.1.1" ]]; then
             tag="v$VERSION-rc.$GITHUB_RUN_NUMBER"
             RELEASE_FLAGS=(--prerelease --latest=false)
           fi
@@ -147,8 +141,8 @@ jobs:
           fi
           mv ipa/PlantCare-unsigned.ipa "ipa/Nurturia-$tag-unsigned.ipa"
           printf '%s\n\n%s\n' 'Unsigned ARM64 IPA for physical iPhone; sign before installation.' "Source commit: $SOURCE_SHA. See CHANGELOG.md at this tag for details." > "$RUNNER_TEMP/notes.md"
-          if [[ "$GITHUB_REF" == "refs/heads/release/experience-1.1" ]]; then
-            python3 -c 'import json; print(json.load(open("docs/release-notes.json")).get("v1.1.0-rc.1", "Unsigned device-test candidate / İmzasız cihaz testi adayı"))' > "$RUNNER_TEMP/notes.md"
+          if [[ "$GITHUB_REF" == "refs/heads/release/experience-1.1" || "$VERSION" == "1.1.1" ]]; then
+            python3 -c 'import json,sys; d=json.load(open("docs/release-notes.json")); print(d.get("v"+sys.argv[1], d.get("v"+sys.argv[1]+"-rc.1", "Unsigned device-test candidate / İmzasız cihaz testi adayı")))' "$VERSION" > "$RUNNER_TEMP/notes.md"
             printf '\nSource commit: %s\n' "$SOURCE_SHA" >> "$RUNNER_TEMP/notes.md"
           fi
           gh release create "$tag" "ipa/Nurturia-$tag-unsigned.ipa" --repo "$GH_REPO" --target "$SOURCE_SHA" --title "Nurturia $tag" "${RELEASE_FLAGS[@]}" --notes-file "$RUNNER_TEMP/notes.md"
