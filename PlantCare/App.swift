@@ -73,7 +73,8 @@ struct GardenGlass: ViewModifier {
 private enum GardenMotion {
     static let soft = Animation.interpolatingSpring(stiffness: 260, damping: 24)
     static let settle = Animation.interpolatingSpring(stiffness: 280, damping: 22)
-    static let pop = Animation.interpolatingSpring(stiffness: 520, damping: 22)
+    static let pop = Animation.interpolatingSpring(stiffness: 520, damping: 16)
+    static let fade = Animation.interpolatingSpring(stiffness: 420, damping: 32)
 }
 private struct GardenPressStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -132,6 +133,7 @@ struct RootView: View {
                     Group {
                         switch route {
                         case .plant(let id): PlantDetail(id: id)
+                        case .care(let id): PlantDetail(id: id, initialSection: "care")
                         case .photo(let id): JournalPhotoComposer(plantID: id)
                         case .backup: BackupView()
                         case .qr: PlantLabelScanner()
@@ -153,7 +155,7 @@ struct RootView: View {
             routed = nil; todayRevision = UUID(); activeTab = 0
         case .settings:
             routed = nil; settingsRevision = UUID(); activeTab = 3
-        case .plant(let id), .photo(let id):
+        case .plant(let id), .care(let id), .photo(let id):
             if store.plant(id)?.isActive == true { activeTab = 1; routed = route }
             else { routed = nil; todayRevision = UUID(); activeTab = 0 }
         default: routed = route
@@ -605,9 +607,15 @@ struct PlantEditor: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button(L("Cancel", "İptal")) { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) { Button(L("Save", "Kaydet")) {
-                        if let photoData { guard let name = store.storePhoto(photoData) else { return }; draft.photo = name }
-                        draft.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines); draft.room = draft.room.trimmingCharacters(in: .whitespacesAndNewlines)
-                        draft.changeSchedule(interval: desiredInterval, adaptive: desiredAdaptive); if store.save(draft) { dismiss() }
+                        if editing && store.plant(draft.id) == nil { return }
+                        var saved = editing ? (store.plant(draft.id) ?? draft) : draft
+                        saved.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        saved.room = draft.room.trimmingCharacters(in: .whitespacesAndNewlines)
+                        saved.species = draft.species; saved.pot = draft.pot; saved.notes = draft.notes
+                        if let photoData { guard let name = store.storePhoto(photoData) else { return }; saved.photo = name }
+                        else { saved.photo = draft.photo }
+                        saved.changeSchedule(interval: desiredInterval, adaptive: desiredAdaptive)
+                        if store.save(saved) { dismiss() }
                     }.disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || loading) }
                 }
                 .task(id: item) { guard let item else { return }; loading = true; defer { loading = false }; if let data = try? await item.loadTransferable(type: Data.self), !Task.isCancelled { photoData = data } }
@@ -636,10 +644,14 @@ struct PlantDetail: View {
     @State private var postponeEditor = false
     @State private var postponeDays = 1
     @State private var profile = false
-    @State private var section = "overview"
+    @State private var section: String
     @State private var coverPreview = false
     @State private var composePhoto = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    init(id: UUID, initialSection: String = "overview") {
+        self.id = id
+        _section = State(initialValue: initialSection)
+    }
     var body: some View {
         Group {
             if let p = store.plant(id) {
@@ -652,7 +664,7 @@ struct PlantDetail: View {
                                 Text(p.name).font(.title2.bold())
                                 if !p.species.isEmpty { Text(p.species).font(.subheadline).italic() }
                                 if !p.room.isEmpty { Label(p.room, systemImage: "house") }
-                                if !p.pot.isEmpty { Text(p.pot).font(.caption) }
+                                if section == "info" && !p.pot.isEmpty { Text(p.pot).font(.caption) }
                             }.foregroundStyle(.primary)
                         }
                         HStack {
@@ -705,7 +717,9 @@ struct PlantDetail: View {
                         }
                         Button { wet = true } label: { Label(L("Soil is still moist", "Toprak hâlâ nemli"), systemImage: "humidity") }
                         Button { store.postpone(id, days: 1, moist: false) } label: { Label(L("Remind me tomorrow", "Yarın hatırlat"), systemImage: "clock") }
-                        Button { postponeDays = 1; postponeEditor = true } label: { Label(L("Choose delay", "Erteleme süresi seç"), systemImage: "clock.badge") }
+                        DisclosureGroup(L("More options", "Diğer seçenekler")) {
+                            Button { postponeDays = 1; postponeEditor = true } label: { Label(L("Choose delay", "Erteleme süresi seç"), systemImage: "clock.badge") }
+                        }
                     }
                     }
                     if section == "care" {
@@ -778,9 +792,10 @@ struct PlantDetail: View {
                     }
                     if section == "care" {
                     Section(L("Care journal", "Bakım günlüğü")) {
-                        RecentCareRows(items: p.events.sorted { $0.date > $1.date }, empty: L("No care recorded yet.", "Henüz bakım kaydı yok.")) { event in
+                        ForEach(Array(p.events.sorted { $0.date > $1.date }.prefix(3))) { event in
                             CareEventRow(event: event, plantID: id)
                         }
+                        if p.events.isEmpty { Text(L("No care recorded yet.", "Henüz bakım kaydı yok.")).foregroundStyle(.secondary) }
                         Button { historyEditor = true } label: { Label(L("Manage care history", "Bakım geçmişini yönet"), systemImage: "pencil.and.list.clipboard") }
                     }
                     }
