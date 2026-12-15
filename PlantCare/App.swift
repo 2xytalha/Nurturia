@@ -950,22 +950,22 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section(L("Notifications", "Bildirimler")) {
-                    Toggle(L("Daily care summaries", "Günlük bakım özetleri"), isOn: Binding(get: { reminders }, set: { enabled in
+                    Toggle(isOn: Binding(get: { reminders }, set: { enabled in
                         if enabled { Task { let granted = await Reminders.enable(); reminders = granted; denied = !granted; store.refreshNotifications() } }
                         else { reminders = false; store.refreshNotifications() }
-                    }))
-                    Picker(L("Reminder time", "Hatırlatma saati"), selection: $hour) { ForEach(0..<24) { h in Text(String(format: "%02d:00", h)).tag(h) } }.onChange(of: hour) { _, _ in store.refreshNotifications() }
+                    })) { Label(L("Daily care summaries", "Günlük bakım özetleri"), systemImage: "bell") }
+                    Picker(selection: $hour) { ForEach(0..<24) { h in Text(String(format: "%02d:00", h)).tag(h) } } label: { Label(L("Reminder time", "Hatırlatma saati"), systemImage: "clock") }.onChange(of: hour) { _, _ in store.refreshNotifications() }
                     Text(L("One reminder per scheduled day, grouped by plants due.", "Planlanan her gün için, kontrol bekleyen bitkileri birleştiren tek bildirim.")).font(.caption).foregroundStyle(.secondary)
                     Button { Task { testOK = await Reminders.test(); testMessage = true } } label: { Label(L("Test notification", "Test bildirimi"), systemImage: "bell.badge") }
-                    Toggle(L("Monthly backup reminder", "Aylık yedekleme hatırlatıcısı"), isOn: $backupReminder)
+                    Toggle(isOn: $backupReminder) { Label(L("Monthly backup reminder", "Aylık yedekleme hatırlatıcısı"), systemImage: "externaldrive.badge.timemachine") }
                         .onChange(of: backupReminder) { _, enabled in
                             Task { if enabled { let granted = await Reminders.enable(); if !granted { backupReminder = false; denied = true; return } }; await Reminders.backupReminder(enabled: enabled) }
                         }
                 }
                 Section(L("Appearance", "Görünüm")) {
-                    Picker(L("Theme", "Tema"), selection: $appearance) {
+                    Picker(selection: $appearance) {
                         Text(L("System", "Sistem")).tag("system"); Text(L("Light", "Açık")).tag("light"); Text(L("Dark", "Koyu")).tag("dark")
-                    }
+                    } label: { Label(L("Theme", "Tema"), systemImage: "circle.lefthalf.filled") }
                 }
                 Section(L("Personalization", "Kişiselleştirme")) { NavigationLink { PersonalizationView() } label: { Label(L("Language, units and dashboard", "Dil, birimler ve ana ekran"), systemImage: "slider.horizontal.3") } }
                 Section(L("Explore", "Keşfet")) {
@@ -986,7 +986,7 @@ struct SettingsView: View {
                         Form {
                             Section {
                                 Label(L("Apple Shortcuts", "Apple Kestirmeleri"), systemImage: "square.on.square").font(.headline)
-                                Text(L("Check your upcoming care with Siri and the Shortcuts app.", "Siri ve Kestirmeler uygulamasıyla bekleyen bakım kontrollerini öğren.")).font(.subheadline).foregroundStyle(.secondary)
+                                Text(L("Record care, open plants, add growth photos, scan labels and view your garden with Siri and Shortcuts.", "Siri ve Kestirmeler ile bakım kaydet, bitkilerini aç, gelişim fotoğrafı ekle, etiket tara ve bahçeni görüntüle.")).font(.subheadline).foregroundStyle(.secondary)
                                 ShortcutsLink()
                             }
                         }.navigationTitle(L("Shortcuts", "Kestirmeler")).navigationBarTitleDisplayMode(.inline)
@@ -1002,9 +1002,9 @@ struct SettingsView: View {
                     Link(destination: URL(string: "https://github.com/2xytalha/Nurturia/issues/new")!) { Label(L("Feedback and bugs", "Geri bildirim ve hatalar"), systemImage: "bubble.left.and.bubble.right") }
                 }
                 Section(L("About", "Hakkında")) {
-                    Button(L("View welcome guide", "Karşılama rehberini göster")) { hasOnboarded = false }
+                    Button { hasOnboarded = false } label: { Label(L("View welcome guide", "Karşılama rehberini göster"), systemImage: "book") }
                     Button { qrGuide = true } label: { Label(L("QR label guide", "QR etiketi rehberi"), systemImage: "qrcode") }
-                    LabeledContent(L("Version", "Sürüm"), value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
+                    LabeledContent { Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—") } label: { Label(L("Version", "Sürüm"), systemImage: "info.circle") }
                     NavigationLink {
                         DeveloperView()
                     } label: {
@@ -1686,29 +1686,159 @@ struct VacationView: View {
     }
 }
 
+struct GardenPlantEntity: AppEntity {
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Plant"
+    static var defaultQuery = GardenPlantQuery()
+    let id: UUID
+    let name: String
+    let room: String
+    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)", subtitle: "\(room)") }
+    init(_ plant: Plant) { id = plant.id; name = plant.name; room = plant.room }
+}
+
+struct GardenPlantQuery: EntityStringQuery {
+    @MainActor func entities(for identifiers: [UUID]) async throws -> [GardenPlantEntity] {
+        identifiers.compactMap { PlantStore.shared.plant($0) }.filter(\.isActive).map(GardenPlantEntity.init)
+    }
+    @MainActor func suggestedEntities() async throws -> [GardenPlantEntity] {
+        PlantStore.shared.activePlants.map(GardenPlantEntity.init)
+    }
+    @MainActor func entities(matching string: String) async throws -> [GardenPlantEntity] {
+        PlantStore.shared.activePlants.filter { $0.matches(string) }.map(GardenPlantEntity.init)
+    }
+}
+
+enum GardenIntentError: LocalizedError {
+    case unavailable, saveFailed
+    var errorDescription: String? {
+        switch self {
+        case .unavailable: L("Plant unavailable", "Bitki bulunamadı")
+        case .saveFailed: L("Changes could not be saved.", "Değişiklikler kaydedilemedi.")
+        }
+    }
+}
+
 struct GardenStatusIntent: AppIntent {
-    static var title: LocalizedStringResource = "Plant care status"
-    static var description = IntentDescription("Check how many plants and other care tasks are due today.")
-    func perform() async throws -> some IntentResult & ReturnsValue<String> {
-        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("PlantCare", isDirectory: true)
-        let file = folder.appendingPathComponent("plants.json")
-        let plants: [Plant]
-        if FileManager.default.fileExists(atPath: file.path) {
-            plants = try JSONDecoder().decode([Plant].self, from: Data(contentsOf: file))
-        } else { plants = [] }
-        let water = plants.filter { $0.isDue() }.count
-        let care = plants.filter { $0.isActive && !$0.paused() }.reduce(0) { $0 + ($1.carePlans ?? []).filter { $0.isDue() }.count + ($1.customTasks ?? []).filter { $0.isDue() }.count }
-        let result = L("\(water) soil checks, \(care) other care checks due. Water only if needed.", "\(water) toprak kontrolü, \(care) diğer bakım kontrolü bekliyor. Yalnızca ihtiyaç varsa sula.")
-        return .result(value: result)
+    static var title: LocalizedStringResource = "Today's plant care"
+    static var description = IntentDescription("Check how many soil checks and care tasks are due today.")
+    @MainActor func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        let store = PlantStore.shared
+        let water = store.due.count
+        let care = store.activePlants.filter { !$0.paused() }.reduce(0) { $0 + ($1.carePlans ?? []).filter { $0.isDue() }.count + ($1.customTasks ?? []).filter { $0.isDue() }.count }
+        let message = L("\(water) soil checks, \(care) other care checks due. Water only if needed.", "\(water) toprak kontrolü, \(care) diğer bakım kontrolü bekliyor. Yalnızca ihtiyaç varsa sula.")
+        return .result(value: message, dialog: IntentDialog(stringLiteral: message))
+    }
+}
+
+struct GardenWaterIntent: AppIntent {
+    static var title: LocalizedStringResource = "I watered my plant"
+    static var description = IntentDescription("Record watering that has already taken place.")
+    @Parameter(title: "Plant") var plant: GardenPlantEntity
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard var value = PlantStore.shared.plant(plant.id), value.isActive else { throw GardenIntentError.unavailable }
+        value.water()
+        guard PlantStore.shared.save(value) else { throw GardenIntentError.saveFailed }
+        return .result(dialog: IntentDialog(stringLiteral: L("Watering recorded for \(value.name).", "\(value.name) için sulama kaydedildi.")))
+    }
+}
+
+struct GardenMoistIntent: AppIntent {
+    static var title: LocalizedStringResource = "Soil is still moist"
+    static var description = IntentDescription("Record a moist-soil observation and check again later.")
+    @Parameter(title: "Plant") var plant: GardenPlantEntity
+    @Parameter(title: "Days", default: 2) var days: Int
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard var value = PlantStore.shared.plant(plant.id), value.isActive else { throw GardenIntentError.unavailable }
+        value.postpone(days: min(90, max(1, days)), moist: true)
+        guard PlantStore.shared.save(value) else { throw GardenIntentError.saveFailed }
+        return .result(dialog: IntentDialog(stringLiteral: L("Soil observation recorded.", "Toprak gözlemi kaydedildi.")))
+    }
+}
+
+enum GardenIntentCare: String, AppEnum {
+    case fertilizing, pruning, repotting, cleaning, rotating
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Care activity"
+    static var caseDisplayRepresentations: [Self: DisplayRepresentation] = [
+        .fertilizing: "Fertilizing", .pruning: "Pruning", .repotting: "Repotting", .cleaning: "Leaf cleaning", .rotating: "Rotating"
+    ]
+    var kind: CareKind { CareKind(rawValue: rawValue) ?? .fertilizing }
+}
+
+struct GardenCareIntent: AppIntent {
+    static var title: LocalizedStringResource = "Record plant care"
+    @Parameter(title: "Plant") var plant: GardenPlantEntity
+    @Parameter(title: "Care activity") var care: GardenIntentCare
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard var value = PlantStore.shared.plant(plant.id), value.isActive else { throw GardenIntentError.unavailable }
+        value.recordCare(care.kind)
+        guard PlantStore.shared.save(value) else { throw GardenIntentError.saveFailed }
+        return .result(dialog: IntentDialog(stringLiteral: L("Care recorded for \(value.name).", "\(value.name) için bakım kaydedildi.")))
+    }
+}
+
+struct GardenOpenPlantIntent: AppIntent {
+    static var title: LocalizedStringResource = "Open my plant"
+    static var openAppWhenRun = true
+    @Parameter(title: "Plant") var plant: GardenPlantEntity
+    @MainActor func perform() async throws -> some IntentResult {
+        guard PlantStore.shared.plant(plant.id)?.isActive == true else { throw GardenIntentError.unavailable }
+        PlantStore.shared.pendingRoute = .plant(plant.id)
+        return .result()
+    }
+}
+
+struct GardenPhotoIntent: AppIntent {
+    static var title: LocalizedStringResource = "Add growth photo"
+    static var openAppWhenRun = true
+    @Parameter(title: "Plant") var plant: GardenPlantEntity
+    @MainActor func perform() async throws -> some IntentResult {
+        guard PlantStore.shared.plant(plant.id)?.isActive == true else { throw GardenIntentError.unavailable }
+        PlantStore.shared.pendingRoute = .photo(plant.id)
+        return .result()
+    }
+}
+
+struct GardenQRIntent: AppIntent {
+    static var title: LocalizedStringResource = "Scan plant label"
+    static var openAppWhenRun = true
+    @MainActor func perform() async throws -> some IntentResult {
+        PlantStore.shared.pendingRoute = .qr
+        return .result()
+    }
+}
+
+struct GardenNewPlantIntent: AppIntent {
+    static var title: LocalizedStringResource = "Add new plant"
+    static var openAppWhenRun = true
+    @MainActor func perform() async throws -> some IntentResult {
+        PlantStore.shared.pendingRoute = .newPlant
+        return .result()
+    }
+}
+
+struct GardenSummaryIntent: AppIntent {
+    static var title: LocalizedStringResource = "Garden summary"
+    @MainActor func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        let store = PlantStore.shared
+        let data = GardenInsights(plants: store.activePlants, period: 7)
+        let message = L("\(store.activePlants.count) plants, \(data.waterings) waterings this week, \(store.due.count) soil checks due.", "\(store.activePlants.count) bitki, bu hafta \(data.waterings) sulama, \(store.due.count) toprak kontrolü bekliyor.")
+        return .result(value: message, dialog: IntentDialog(stringLiteral: message))
     }
 }
 
 struct NurturiaShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: GardenStatusIntent(), phrases: ["Check my plants in \(.applicationName)", "Plant care status in \(.applicationName)"], shortTitle: "Care status", systemImageName: "leaf.fill")
+        AppShortcut(intent: GardenWaterIntent(), phrases: ["I watered \(\.$plant) in \(.applicationName)", "Record watering in \(.applicationName)"], shortTitle: "Record watering", systemImageName: "drop.fill")
+        AppShortcut(intent: GardenMoistIntent(), phrases: ["Soil is moist in \(.applicationName)"], shortTitle: "Soil still moist", systemImageName: "humidity")
+        AppShortcut(intent: GardenOpenPlantIntent(), phrases: ["Open \(\.$plant) in \(.applicationName)"], shortTitle: "Open plant", systemImageName: "leaf")
+        AppShortcut(intent: GardenPhotoIntent(), phrases: ["Add a growth photo in \(.applicationName)"], shortTitle: "Growth photo", systemImageName: "camera")
+        AppShortcut(intent: GardenCareIntent(), phrases: ["Record plant care in \(.applicationName)"], shortTitle: "Record care", systemImageName: "checkmark.circle")
+        AppShortcut(intent: GardenQRIntent(), phrases: ["Scan plant label in \(.applicationName)"], shortTitle: "Scan QR", systemImageName: "qrcode.viewfinder")
+        AppShortcut(intent: GardenSummaryIntent(), phrases: ["Garden summary in \(.applicationName)"], shortTitle: "Garden summary", systemImageName: "chart.bar.xaxis")
+        AppShortcut(intent: GardenNewPlantIntent(), phrases: ["Add a plant in \(.applicationName)"], shortTitle: "New plant", systemImageName: "plus.circle")
     }
 }
-
 
 struct SavedGardenView: View {
     @EnvironmentObject var store: PlantStore
