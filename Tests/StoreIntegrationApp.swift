@@ -47,12 +47,17 @@ import UIKit
         let recovery = GardenBackup(plants: [changed], photos: original.photos)
         let updated = try reopened.importBackup(recovery, replace: false, updateExisting: true)
         try check(updated == 1 && reopened.plants.count == 2 && reopened.plant(first.id)?.name == changed.name, "same ID recovery")
-        // Verify reordering survives disk reload and preserves stable IDs, then restore the initial order.
-        reopened.movePlant(second.id, beforeOrAfter: first.id)
-        try check(reopened.activePlants.map(\.id) == [second.id, first.id], "drag reorder")
-        try check(PlantStore().activePlants.map(\.id) == [second.id, first.id], "drag order persisted")
-        reopened.movePlant(second.id, beforeOrAfter: first.id)
-        try check(reopened.activePlants.map(\.id) == [first.id, second.id], "drag reorder restored")
+        // Matching-ID recovery appends remapped entries after retained entries.
+        // Assert the actual starting order, then test both drag directions and disk persistence.
+        let initialOrder = reopened.activePlants.map(\.id)
+        try check(initialOrder == [second.id, first.id], "matching-ID recovery order")
+        let swappedOrder = Array(initialOrder.reversed())
+        reopened.movePlant(initialOrder[1], beforeOrAfter: initialOrder[0])
+        try check(reopened.activePlants.map(\.id) == swappedOrder, "drag reorder upward")
+        try check(PlantStore().activePlants.map(\.id) == swappedOrder, "drag order persisted")
+        reopened.movePlant(initialOrder[1], beforeOrAfter: initialOrder[0])
+        try check(reopened.activePlants.map(\.id) == initialOrder, "drag reorder downward")
+        try check(PlantStore().activePlants.map(\.id) == initialOrder, "restored order persisted")
         let before = reopened.plants
         let beforeBytes = try reopened.makeBackup()
         var badPlant = Plant(name: "Bad image")
