@@ -17,9 +17,11 @@ import ImageIO
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("appLanguage") private var language = "system"
     @AppStorage("careUnits") private var units = "metric"
+    @State private var greetingIndex = 0
+    @State private var greetingNeedsRefresh = true
     var body: some Scene {
         WindowGroup {
-            RootView().environmentObject(store)
+            RootView(greetingIndex: greetingIndex).environmentObject(store)
                 .id(language + units)
                 .environment(\.locale, Locale(identifier: AppLanguage.code))
                 .environment(\.layoutDirection, AppLanguage.code == "ar" ? .rightToLeft : .leftToRight)
@@ -38,7 +40,19 @@ import ImageIO
                     default: break
                     }
                 }
-                .onChange(of: scenePhase, initial: true) { _, phase in if phase == .active { store.applyWidgetActions(); store.refreshNotifications(); store.cleanExports(); if UserDefaults.standard.bool(forKey: "automaticLocalBackup") { _ = store.snapshot() } } }
+                .onChange(of: scenePhase, initial: true) { _, phase in
+                    if phase == .background { greetingNeedsRefresh = true }
+                    if phase == .active {
+                        if greetingNeedsRefresh {
+                            greetingIndex = GardenGreeting.next()
+                            greetingNeedsRefresh = false
+                        }
+                        store.applyWidgetActions()
+                        store.refreshNotifications()
+                        store.cleanExports()
+                        if UserDefaults.standard.bool(forKey: "automaticLocalBackup") { _ = store.snapshot() }
+                    }
+                }
         }
     }
 }
@@ -107,6 +121,8 @@ struct BrandMark: View {
 }
 
 struct RootView: View {
+    let greetingIndex: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var store: PlantStore
     @AppStorage("hasOnboardedV2") private var hasOnboarded = false
     @State private var activeTab = 0
@@ -115,13 +131,18 @@ struct RootView: View {
     @State private var todayRevision = UUID()
     var body: some View {
         TabView(selection: $activeTab) {
-            TodayView().id(todayRevision).tabItem { Label(L("Today", "Bugün"), systemImage: "house.fill") }.tag(0)
+            TodayView(greetingIndex: greetingIndex).id(todayRevision).tabItem { Label(L("Today", "Bugün"), systemImage: "house.fill") }.tag(0)
             CollectionView().tabItem { Label(L("My plants", "Bitkilerim"), systemImage: "leaf.fill") }.tag(1)
             ScheduleView().tabItem { Label(L("Calendar", "Takvim"), systemImage: "calendar") }.tag(2)
             SettingsView().id(settingsRevision).tabItem { Label(L("Settings", "Ayarlar"), systemImage: "gearshape") }.tag(3)
         }
         .tint(leaf)
         .modifier(NativeGardenTabs())
+        .environment(\.gardenTabStep, { delta in
+            let next = activeTab + delta
+            guard (0..<4).contains(next), routed == nil, hasOnboarded else { return }
+            withAnimation(reduceMotion ? nil : GardenMotion.settle) { activeTab = next }
+        })
         .sensoryFeedback(.selection, trigger: activeTab)
         .onChange(of: store.pendingRoute, initial: true) { _, _ in consumeRoute() }
         .onChange(of: hasOnboarded) { _, _ in consumeRoute() }
@@ -181,13 +202,16 @@ struct PlantRow: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(plant.name).font(.headline)
                 Text(plant.room.isEmpty ? L("No room", "Oda belirtilmedi") : plant.room).font(.subheadline).foregroundStyle(.secondary)
-                Text(plant.paused() ? L("Paused", "Duraklatıldı") : plant.isDue() ? L("Check the soil", "Toprağını kontrol et") : plant.scheduled(plant.nextCheck).formatted(date: .abbreviated, time: .omitted)).font(.caption).foregroundStyle(plant.isDue() ? Color.orange : leaf)
+                Text(plant.paused() ? L("Paused", "Duraklatıldı") : plant.isDue() ? L("Check the soil", "Toprağını kontrol et") : plant.scheduled(plant.nextCheck).gardenFormatted(date: .abbreviated, time: .omitted)).font(.caption).foregroundStyle(plant.isDue() ? Color.orange : leaf)
             }
             Spacer()
         }.padding(.vertical, 4)
     }
 }
 struct TodayView: View {
+    let greetingIndex: Int
+    @State private var attentionExpanded = false
+    @State private var selectedSection = "overview"
     @EnvironmentObject var store: PlantStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var add = false
@@ -204,6 +228,27 @@ struct TodayView: View {
         }.sorted { $0.plan.next < $1.plan.next }
     }
     private var customDue: [Plant] { store.activePlants.filter { !$0.paused() && ($0.customTasks ?? []).contains { $0.isDue() } } }
+    private struct Attention: Identifiable {
+        let plant: Plant
+        let kind: String
+        let title: String
+        let symbol: String
+        let date: Date
+        var id: String { plant.id.uuidString + "." + kind }
+        var watering: Bool { kind == "watering" }
+    }
+    private var attention: [Attention] {
+        let water = store.due.map { Attention(plant: $0, kind: "watering", title: "", symbol: "drop", date: $0.nextCheck) }
+        let plans = otherDue.map { Attention(plant: $0.plant, kind: $0.plan.kind.rawValue, title: $0.plan.title, symbol: $0.plan.kind.symbol, date: $0.plan.next) }
+        let custom = customDue.flatMap { plant in
+            (plant.customTasks ?? []).filter { $0.isDue() }.map { task in
+                Attention(plant: plant, kind: "custom." + task.id.uuidString, title: task.title, symbol: "checklist", date: task.next)
+            }
+        }
+        return (water + plans + custom).sorted { lhs, rhs in
+            lhs.date == rhs.date ? lhs.id < rhs.id : lhs.date < rhs.date
+        }
+    }
     private var upcoming: [Plant] { Array(store.activePlants.filter { !$0.isDue() && !$0.paused() }.sorted { $0.nextCheck < $1.nextCheck }.prefix(4)) }
     private var recent: [GardenActivity] {
         Array(store.plants.flatMap { p in p.events.map { GardenActivity(plant: p, event: $0) } }.sorted { $0.event.date > $1.event.date }.prefix(3))
@@ -212,13 +257,9 @@ struct TodayView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 20) {
-                    HStack(alignment: .center, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide))).font(.subheadline).foregroundStyle(.secondary)
-                            Text(L("Let's grow together.", "Birlikte büyüyelim.")).font(.system(.largeTitle, design: .rounded, weight: .bold))
-                            Text(L("A little care, a little joy.", "Biraz bakım, biraz mutluluk.")).font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 0); BrandMark(size: 56)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: AppLanguage.code)))).font(.subheadline).foregroundStyle(.secondary)
+                        GardenWelcomeCard(index: greetingIndex)
                     }
                     hero
                     overview
@@ -233,7 +274,7 @@ struct TodayView: View {
                     if store.vacationActive, let until = store.vacationUntil {
                         NavigationLink { VacationView() } label: {
                             GardenCard(tint: .orange) {
-                                Label(L("Vacation mode", "Tatil modu") + " · " + until.formatted(date: .abbreviated, time: .omitted), systemImage: "suitcase.rolling").font(.subheadline.bold()).foregroundStyle(.primary)
+                                Label(L("Vacation mode", "Tatil modu") + " · " + until.gardenFormatted(date: .abbreviated, time: .omitted), systemImage: "suitcase.rolling").font(.subheadline.bold()).foregroundStyle(.primary)
                             }
                         }.buttonStyle(.plain)
                     }
@@ -242,7 +283,7 @@ struct TodayView: View {
                         Text(L("Pinned plants", "Sabitlenen bitkiler")).font(.title2.bold())
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 12) { ForEach(pinned) { plant in
-                                Button { selected = plant } label: { PlantTile(plant: plant).frame(width: 150) }.buttonStyle(.plain)
+                                Button { selectedSection = "overview"; selected = plant } label: { PlantTile(plant: plant).frame(width: 150) }.buttonStyle(.plain)
                             } }
                         }
                     }
@@ -255,18 +296,23 @@ struct TodayView: View {
                         if store.due.isEmpty && otherDue.isEmpty && customDue.isEmpty {
                             GardenCard(tint: leaf) { Label(L("All caught up for today", "Bugün tüm kontroller tamam"), systemImage: "checkmark.seal").foregroundStyle(leaf) }
                         }
-                        ForEach(store.due) { plantCard($0) }
-                        ForEach(otherDue) { item in
-                            Button { selected = item.plant } label: {
-                                GardenCard(tint: .orange) {
-                                    Label(item.plant.name + " · " + item.plan.title, systemImage: item.plan.kind.symbol).foregroundStyle(.primary)
-                                }
-                            }.buttonStyle(.plain)
+                        let tasks = attention
+                        ForEach(attentionExpanded ? tasks : Array(tasks.prefix(3))) { item in
+                            attentionCard(item)
+                                .transition(reduceMotion ? .identity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 10)), removal: .opacity.combined(with: .scale(scale: 0.94))))
                         }
-                        ForEach(customDue) { plant in
-                            Button { selected = plant } label: {
-                                GardenCard(tint: .orange) { Label(plant.name + " · " + L("Custom care due", "Bekleyen özel bakımlar"), systemImage: "checklist").foregroundStyle(.primary) }
-                            }.buttonStyle(.plain)
+                        if tasks.count > 3 {
+                            Button {
+                                withAnimation(reduceMotion ? nil : GardenMotion.soft) { attentionExpanded.toggle() }
+                            } label: {
+                                HStack {
+                                    Spacer()
+                                    Text(attentionExpanded ? L("Show less", "Daha az göster") : L("Show more", "Dahasını göster") + " (\(tasks.count - 3))")
+                                    Image(systemName: attentionExpanded ? "chevron.up" : "chevron.down")
+                                    Spacer()
+                                }.font(.subheadline.weight(.semibold)).foregroundStyle(leaf)
+                                    .padding(12).background(leaf.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
+                            }.buttonStyle(GardenPressStyle())
                         }
                         if dashboardUpcoming && !upcoming.isEmpty {
                             Text(L("Coming up", "Yaklaşan kontroller")).font(.title2.bold())
@@ -278,7 +324,7 @@ struct TodayView: View {
                         GardenCard {
                             VStack(alignment: .leading, spacing: 12) {
                                 ForEach(recent) { item in
-                                    Button { selected = item.plant } label: { CareEventRow(event: item.event, plantName: item.plant.name, plantID: item.plant.id) }.buttonStyle(.plain)
+                                    Button { selectedSection = "care"; selected = item.plant } label: { CareEventRow(event: item.event, plantName: item.plant.name, plantID: item.plant.id) }.buttonStyle(.plain)
                                 }
                             }
                         }
@@ -293,9 +339,11 @@ struct TodayView: View {
             .sheet(isPresented: $scan) { NavigationStack { PlantLabelScanner() } }
             .sheet(isPresented: $library) { NavigationStack { LibraryView().toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("Done", "Bitti")) { library = false } } } } }
             .sheet(isPresented: $photo) { NavigationStack { QuickPhotoView() } }
-            .sheet(item: $selected) { p in NavigationStack { PlantDetail(id: p.id).toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("Done", "Bitti")) { selected = nil } } } } }
-            .animation(reduceMotion ? nil : GardenMotion.soft, value: store.due.count)
+            .sheet(item: $selected) { p in NavigationStack { PlantDetail(id: p.id, initialSection: selectedSection).toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("Done", "Bitti")) { selected = nil } } } } }
+            .animation(reduceMotion ? nil : GardenMotion.soft, value: attention.map(\.id))
             .animation(reduceMotion ? nil : GardenMotion.soft, value: store.activePlants.isEmpty)
+            .onChange(of: attention.count) { _, count in if count <= 3 { attentionExpanded = false } }
+            .modifier(GardenRootSwipe(enabled: !add && !bulk && !search && !scan && !library && !photo && selected == nil))
         }
     }
     private var emptyGardenCard: some View {
@@ -331,7 +379,7 @@ struct TodayView: View {
                 }
             }.font(.subheadline).contentTransition(.opacity)
             if let first = store.due.first {
-                Button { selected = first } label: { Label(L("Start care", "Bakıma başla"), systemImage: "arrow.right").font(.headline).frame(maxWidth: .infinity).padding(12).modifier(GardenGlass()) }.buttonStyle(.plain)
+                Button { selectedSection = "overview"; selected = first } label: { Label(L("Start care", "Bakıma başla"), systemImage: "arrow.right").font(.headline).frame(maxWidth: .infinity).padding(12).modifier(GardenGlass()) }.buttonStyle(.plain)
             }
         }.padding(22).frame(maxWidth: .infinity, alignment: .leading).foregroundStyle(.white)
             .background { RoundedRectangle(cornerRadius: 30).fill(LinearGradient(colors: [forest, Color(red: 0.32, green: 0.48, blue: 0.32)], startPoint: .topLeading, endPoint: .bottomTrailing)) }
@@ -367,8 +415,26 @@ struct TodayView: View {
             }.frame(maxWidth: .infinity)
         }.buttonStyle(GardenPressStyle())
     }
+    private func attentionCard(_ item: Attention) -> some View {
+        Button { selectedSection = item.watering ? "overview" : "care"; selected = item.plant } label: {
+            GardenCard(tint: item.watering ? leaf : .orange) {
+                HStack {
+                    if item.watering { PlantRow(plant: item.plant) }
+                    else {
+                        PlantThumb(photo: item.plant.photo, size: 48)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(item.plant.name).font(.headline)
+                            Label(item.title, systemImage: item.symbol).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                }.foregroundStyle(.primary)
+            }
+        }.buttonStyle(GardenPressStyle())
+    }
     private func plantCard(_ p: Plant) -> some View {
-        Button { selected = p } label: { GardenCard { HStack { PlantRow(plant: p); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary) } } }.buttonStyle(.plain)
+        Button { selectedSection = "overview"; selected = p } label: { GardenCard { HStack { PlantRow(plant: p); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary) } } }.buttonStyle(.plain)
     }
 }
 
@@ -414,6 +480,10 @@ struct CollectionView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 controls.padding(.horizontal, 16).padding(.vertical, 10)
+                if editing && canReorder {
+                    Label(L("Drag to reorder", "Sürükleyerek sırala"), systemImage: "hand.draw")
+                        .font(.caption).foregroundStyle(.secondary).padding(.bottom, 5)
+                }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         if filtered.isEmpty { GardenEmpty(symbol: "leaf", title: L("No plants", "Bitki bulunamadı"), message: L("Add a plant or change your filters.", "Bitki ekle veya filtreleri değiştir.")) }
@@ -452,7 +522,7 @@ struct CollectionView: View {
                         } label: { Label(L("Actions", "İşlemler"), systemImage: "ellipsis.circle") }.disabled(selected.isEmpty)
                     }.padding(16).background(.regularMaterial)
                 }
-            }.background(gardenBackground).navigationTitle(L("My plants", "Bitkilerim"))
+            }.background(gardenBackground).modifier(GardenRootSwipe(enabled: !editing && !add && !scanLabel && !bulkSchedule && query.isEmpty)).navigationTitle(L("My plants", "Bitkilerim"))
                 .searchable(text: $query, prompt: L("Search plants", "Bitki ara"))
                 .animation(reduceMotion ? nil : GardenMotion.soft, value: grid)
                 .animation(reduceMotion ? nil : GardenMotion.soft, value: filtered.map(\.id))
@@ -518,10 +588,15 @@ struct CollectionView: View {
             } label: {
                 tile(plant).overlay(alignment: .topTrailing) {
                     Image(systemName: selected.contains(plant.id) ? "checkmark.circle.fill" : "circle")
+
                         .font(.title2).foregroundStyle(leaf).padding(8).background(.regularMaterial, in: Circle()).padding(6)
                 }
             }.buttonStyle(.plain)
-                .contextMenu {
+                .modifier(GardenReorderTarget(id: plant.id, enabled: canReorder) { source in
+                    guard canReorder else { return }
+                    withAnimation(reduceMotion ? nil : GardenMotion.settle) { store.movePlant(source, beforeOrAfter: plant.id) }
+                })
+                .accessibilityActions {
                     if canReorder {
                         Button(L("Move earlier", "Yukarı taşı")) { store.movePlant(plant.id, offset: -1) }
                         Button(L("Move later", "Aşağı taşı")) { store.movePlant(plant.id, offset: 1) }
@@ -552,7 +627,7 @@ struct PlantTile: View {
             }.clipShape(RoundedRectangle(cornerRadius: 15))
             HStack { Text(plant.name).font(.headline).lineLimit(2); Spacer(minLength: 0); if plant.favorite == true { Image(systemName: "heart.fill").foregroundStyle(leaf).accessibilityLabel(L("Favorite", "Favori")) } }
             Text(plant.room.isEmpty ? (plant.species.isEmpty ? L("My plant", "Bitkim") : plant.species) : plant.room).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            Text(plant.paused() ? L("Paused", "Duraklatıldı") : plant.scheduled(plant.nextCheck).formatted(date: .abbreviated, time: .omitted)).font(.caption2.weight(.medium)).foregroundStyle(leaf)
+            Text(plant.paused() ? L("Paused", "Duraklatıldı") : plant.scheduled(plant.nextCheck).gardenFormatted(date: .abbreviated, time: .omitted)).font(.caption2.weight(.medium)).foregroundStyle(leaf)
             if plant.status != .unknown { Label(plant.status.title, systemImage: plant.status.symbol).font(.caption2).foregroundStyle(.secondary) }
         }.padding(10).frame(maxWidth: .infinity, alignment: .leading).background(.background, in: RoundedRectangle(cornerRadius: 21)).accessibilityElement(children: .combine)
     }
@@ -645,6 +720,7 @@ struct PlantDetail: View {
     @State private var postponeDays = 1
     @State private var profile = false
     @State private var section: String
+    @AppStorage("gardenSwipeEnabled") private var swipeEnabled = true
     @State private var coverPreview = false
     @State private var composePhoto = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -683,9 +759,9 @@ struct PlantDetail: View {
                     if section == "info" {
                         Section(L("Plant profile", "Bitki profili")) {
                             if !p.notes.isEmpty { Text(p.notes).font(.subheadline) }
-                            if let purchase = p.purchasedAt { LabeledContent(L("Purchase date", "Satın alma tarihi"), value: purchase.formatted(date: .abbreviated, time: .omitted)) }
+                            if let purchase = p.purchasedAt { LabeledContent(L("Purchase date", "Satın alma tarihi"), value: purchase.gardenFormatted(date: .abbreviated, time: .omitted)) }
                             if let tags = p.personalTags, !tags.isEmpty { Text(tags.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) }
-                            if p.paused(), let until = p.pausedUntil { Label(L("Paused until", "Duraklatıldı:") + " " + until.formatted(date: .abbreviated, time: .omitted), systemImage: "pause.circle").foregroundStyle(.orange) }
+                            if p.paused(), let until = p.pausedUntil { Label(L("Paused until", "Duraklatıldı:") + " " + until.gardenFormatted(date: .abbreviated, time: .omitted), systemImage: "pause.circle").foregroundStyle(.orange) }
                             Button { profile = true } label: { Label(L("Plant profile", "Bitki profili"), systemImage: "slider.horizontal.3") }
                             NavigationLink { PlantShareView(plant: p) } label: { Label(L("Share plant card", "Bitki kartını paylaş"), systemImage: "square.and.arrow.up") }
                         }
@@ -703,8 +779,8 @@ struct PlantDetail: View {
                     if p.isActive {
                     if section == "overview" {
                     Section(L("Watering", "Sulama")) {
-                        LabeledContent(L("Next soil check", "Sonraki toprak kontrolü"), value: p.scheduled(p.nextCheck).formatted(date: .abbreviated, time: .omitted))
-                        LabeledContent(L("Last watered", "Son sulama"), value: p.lastWatered?.formatted(date: .abbreviated, time: .omitted) ?? L("Not recorded", "Kayıt yok"))
+                        LabeledContent(L("Next soil check", "Sonraki toprak kontrolü"), value: p.scheduled(p.nextCheck).gardenFormatted(date: .abbreviated, time: .omitted))
+                        LabeledContent(L("Last watered", "Son sulama"), value: p.lastWatered?.gardenFormatted(date: .abbreviated, time: .omitted) ?? L("Not recorded", "Kayıt yok"))
                         LabeledContent(L("Check interval", "Kontrol aralığı"), value: L("\(p.interval) days", "\(p.interval) gün"))
                         if p.seasonalMode == "north" || p.seasonalMode == "south" {
                             LabeledContent(L("Seasonal interval", "Mevsimsel aralık"), value: L("\(p.effectiveInterval()) days", "\(p.effectiveInterval()) gün"))
@@ -727,7 +803,7 @@ struct PlantDetail: View {
                         ForEach(p.carePlans ?? []) { plan in
                             VStack(alignment: .leading, spacing: 9) {
                                 Label(plan.title, systemImage: plan.kind.symbol).font(.headline)
-                                Text(p.scheduled(plan.next).formatted(date: .abbreviated, time: .omitted)).font(.subheadline).foregroundStyle(plan.isDue() && !p.paused() ? Color.orange : Color.secondary)
+                                Text(p.scheduled(plan.next).gardenFormatted(date: .abbreviated, time: .omitted)).font(.subheadline).foregroundStyle(plan.isDue() && !p.paused() ? Color.orange : Color.secondary)
                                 if plan.isDue() && !p.paused() {
                                     HStack {
                                         Button(L("Record care", "Bakımı kaydet")) { store.care(id, kind: plan.kind) }.buttonStyle(.borderedProminent)
@@ -744,7 +820,7 @@ struct PlantDetail: View {
                         ForEach(p.customTasks ?? []) { task in
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(task.title).font(.headline)
-                                Text(p.scheduled(task.next).formatted(date: .abbreviated, time: .omitted)).font(.caption).foregroundStyle(task.isDue() && !p.paused() ? Color.orange : Color.secondary)
+                                Text(p.scheduled(task.next).gardenFormatted(date: .abbreviated, time: .omitted)).font(.caption).foregroundStyle(task.isDue() && !p.paused() ? Color.orange : Color.secondary)
                                 Button(L("Record care", "Bakımı kaydet")) { store.completeCustom(id, taskID: task.id) }.buttonStyle(.bordered)
                             }
                         }
@@ -802,7 +878,7 @@ struct PlantDetail: View {
                     if section == "overview" && p.isActive {
                         Section(L("Upcoming care", "Yaklaşan bakım")) {
                             ForEach(Array((p.carePlans ?? []).sorted { $0.next < $1.next }.prefix(3))) { plan in
-                                LabeledContent(plan.title, value: p.scheduled(plan.next).formatted(date: .abbreviated, time: .omitted))
+                                LabeledContent(plan.title, value: p.scheduled(plan.next).gardenFormatted(date: .abbreviated, time: .omitted))
                             }
                             Button(L("All care", "Tüm bakımlar")) { withAnimation(reduceMotion ? nil : GardenMotion.soft) { section = "care" } }
                         }
@@ -817,6 +893,14 @@ struct PlantDetail: View {
                     }
                 }.scrollContentBackground(.hidden).background(gardenBackground).navigationTitle(p.name).navigationBarTitleDisplayMode(.inline)
                     .animation(reduceMotion ? nil : GardenMotion.soft, value: section)
+                    .modifier(GardenPageSwipe(enabled: swipeEnabled && !coverPreview && !composePhoto && !edit && !editingPlan && !historyEditor && !profile && !customEditor && !postponeEditor && !waterAmount && !measuring && !wet && !confirmWater && !archiveSheet && !delete) { delta in
+                        let sections = ["overview", "care", "growth", "info"]
+                        if let index = sections.firstIndex(of: section), sections.indices.contains(index + delta) {
+                            withAnimation(reduceMotion ? nil : GardenMotion.settle) { section = sections[index + delta] }
+                        }
+                    })
+                    .sensoryFeedback(.selection, trigger: section)
+                    .sensoryFeedback(.success, trigger: p.lastWatered)
                     .fullScreenCover(isPresented: $coverPreview) { GardenPhotoBrowser(plantID: id, eventID: nil) }
                     .sheet(isPresented: $composePhoto) { NavigationStack { JournalPhotoComposer(plantID: id) } }
                     .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(L("Edit", "Düzenle")) { edit = true } } }
@@ -882,7 +966,7 @@ struct ScheduleView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section { VStack(alignment: .leading, spacing: 10) { Text(date.formatted(.dateTime.weekday(.wide).day().month(.wide))).font(.title2.bold()).foregroundStyle(leaf); DatePicker(L("Date", "Tarih"), selection: $date, displayedComponents: .date).datePickerStyle(.graphical); Label(L("Scheduled soil checks", "Planlanan toprak kontrolleri") + " · \(planned.count)", systemImage: "drop").font(.subheadline) } }
+                Section { VStack(alignment: .leading, spacing: 10) { Text(date.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: AppLanguage.code)))).font(.title2.bold()).foregroundStyle(leaf); DatePicker(L("Date", "Tarih"), selection: $date, displayedComponents: .date).datePickerStyle(.graphical); Label(L("Scheduled soil checks", "Planlanan toprak kontrolleri") + " · \(planned.count)", systemImage: "drop").font(.subheadline) } }
                 Section(L("Scheduled soil checks", "Planlanan toprak kontrolleri")) {
                     if planned.isEmpty { Text(L("No scheduled checks", "Planlanan kontrol yok")).foregroundStyle(.secondary) }
                     ForEach(planned) { p in NavigationLink { PlantDetail(id: p.id) } label: { PlantRow(plant: p) } }
@@ -909,7 +993,7 @@ struct ScheduleView: View {
                     }
                     .id(Calendar.current.startOfDay(for: date))
                 }
-            }.scrollContentBackground(.hidden).background(gardenBackground).navigationTitle(L("Calendar", "Takvim"))
+            }.scrollContentBackground(.hidden).background(gardenBackground).modifier(GardenRootSwipe()).navigationTitle(L("Calendar", "Takvim"))
         }
     }
 }
@@ -1084,7 +1168,7 @@ struct SettingsView: View {
                         }
                     }
                 }
-            }.scrollContentBackground(.hidden).background(gardenBackground).navigationTitle(L("Settings", "Ayarlar"))
+            }.scrollContentBackground(.hidden).background(gardenBackground).modifier(GardenRootSwipe()).navigationTitle(L("Settings", "Ayarlar"))
                 .fullScreenCover(isPresented: $qrGuide) { PlantQRGuide() }
                 .confirmationDialog(L("Erase your entire local garden?", "Tüm yerel bahçen silinsin mi?"), isPresented: $eraseConfirm, titleVisibility: .visible) {
                     Button(L("Erase garden", "Bahçeyi sil"), role: .destructive) { if store.eraseGarden() { backupReminder = false } }
@@ -1278,6 +1362,8 @@ struct CarePlanEditor: View {
     }
 }
 struct GrowthSummary: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var chartReveal: CGFloat = 0
     let plant: Plant
     private var measurements: [CareEvent] { plant.events.filter { $0.kind == .measurement && Double($0.note)?.isFinite == true }.sorted { $0.date < $1.date } }
     var body: some View {
@@ -1308,6 +1394,14 @@ struct GrowthSummary: View {
                         PointMark(x: .value("Date", event.date), y: .value(CareUnits.american ? "in" : "cm", CareUnits.american ? cm / 2.54 : cm)).foregroundStyle(leaf)
                     }
                 }.frame(height: 150).chartYAxisLabel(CareUnits.american ? "in" : "cm")
+                    .mask(alignment: .leading) { GeometryReader { geo in Rectangle().frame(width: geo.size.width * (reduceMotion ? 1 : chartReveal)) } }
+                    .task(id: measurements.map(\.id)) {
+                        if reduceMotion { chartReveal = 1; return }
+                        chartReveal = 0
+                        try? await Task.sleep(for: .milliseconds(30))
+                        guard !Task.isCancelled else { return }
+                        withAnimation(.easeOut(duration: 0.55)) { chartReveal = 1 }
+                    }
             }
         }.padding(.vertical, 6)
     }
@@ -1343,7 +1437,7 @@ struct GrowthGallery: View {
                                                 Image(uiImage: img).resizable().scaledToFill().frame(width: geo.size.width, height: geo.size.height).clipped()
                                             } else { Image(systemName: "photo").frame(maxWidth: .infinity, maxHeight: .infinity) }
                                         }.aspectRatio(1, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 14))
-                                        Text(event.date.formatted(date: .abbreviated, time: .omitted)).font(.caption.weight(.semibold))
+                                        Text(event.date.gardenFormatted(date: .abbreviated, time: .omitted)).font(.caption.weight(.semibold))
                                         if let note = event.userNote, !note.isEmpty { Text(note).font(.caption2).lineLimit(2).foregroundStyle(.secondary) }
                                     }.padding(9).background(.background, in: RoundedRectangle(cornerRadius: 18))
                                 }.buttonStyle(GardenPressStyle()).foregroundStyle(.primary)
@@ -1409,7 +1503,7 @@ struct GardenPhotoBrowser: View {
                     }
                 }.tabViewStyle(.page(indexDisplayMode: .never))
                 if let current {
-                    Text(current.date?.formatted(date: .long, time: .omitted) ?? L("Cover photo", "Kapak fotoğrafı")).font(.headline)
+                    Text(current.date?.gardenFormatted(date: .long, time: .omitted) ?? L("Cover photo", "Kapak fotoğrafı")).font(.headline)
                     if let note = current.note, !note.isEmpty { Text(note).font(.subheadline).foregroundStyle(.secondary) }
                 }
             }
@@ -1553,7 +1647,7 @@ struct BackupView: View {
             if let backup = pending {
                 Section(L("Backup preview", "Yedek önizlemesi")) {
                     if !sourceFilename.isEmpty { LabeledContent(L("File", "Dosya"), value: sourceFilename) }
-                    LabeledContent(L("Created", "Oluşturulma"), value: backup.exportedAt.formatted(date: .abbreviated, time: .shortened))
+                    LabeledContent(L("Created", "Oluşturulma"), value: backup.exportedAt.gardenFormatted(date: .abbreviated, time: .shortened))
                     LabeledContent(L("Plants", "Bitkiler"), value: "\(backup.plants.count)")
                     LabeledContent(L("Photos", "Fotoğraflar"), value: "\(backup.photos.count)")
                     let plan = GardenRestorePlan(backup: backup, existing: store.plants)
@@ -1576,7 +1670,7 @@ struct BackupView: View {
                     catch { showError(error) }
                 } label: { Label(L("Create backup", "Yedek oluştur"), systemImage: "square.and.arrow.up") }
                 Text(L("The file is not encrypted. It contains your plant photos and notes. Keep it private. Maximum file size: 100 MB.", "Dosya şifrelenmez. Bitki fotoğrafların ve notların içerir. Özel tut. En fazla 100 MB.")).font(.caption).foregroundStyle(.secondary)
-                if lastExternalBackup > 0 { LabeledContent(L("Last exported backup", "Son dışa aktarılan yedek"), value: Date(timeIntervalSince1970: lastExternalBackup).formatted(date: .abbreviated, time: .omitted)) }
+                if lastExternalBackup > 0 { LabeledContent(L("Last exported backup", "Son dışa aktarılan yedek"), value: Date(timeIntervalSince1970: lastExternalBackup).gardenFormatted(date: .abbreviated, time: .omitted)) }
                 Button { document = GardenBackupDocument(data: Data(GardenExport.csv(store.plants).utf8)); exportType = .commaSeparatedText; exportName = "Nurturia-garden.csv"; exporting = true } label: { Label(L("Export CSV", "CSV dışa aktar"), systemImage: "tablecells") }
                 Text(L("CSV is for spreadsheets, not restoration. Water and height use mL and cm.", "CSV tablo içindir, geri yükleme için değildir. Su ve boy mL ve cm birimlerindedir.")).font(.caption).foregroundStyle(.secondary)
             }
@@ -1735,7 +1829,7 @@ struct VacationView: View {
             }
             Section(L("Vacation dates", "Tatil tarihleri")) {
                 if store.vacationActive, let until = store.vacationUntil {
-                    LabeledContent(L("Notifications resume", "Bildirimler başlar"), value: until.formatted(date: .abbreviated, time: .omitted))
+                    LabeledContent(L("Notifications resume", "Bildirimler başlar"), value: until.gardenFormatted(date: .abbreviated, time: .omitted))
                     Button(L("End vacation now", "Tatili şimdi bitir")) { store.setVacation(until: nil) }
                 }
                 DatePicker(L("Return date", "Dönüş tarihi"), selection: $returnDate, in: tomorrow..., displayedComponents: .date)
@@ -1931,7 +2025,7 @@ struct SavedGardenView: View {
                         VStack(alignment: .leading, spacing: 5) {
                             Text(plant.name).font(.headline)
                             if !plant.species.isEmpty { Text(plant.species).font(.caption).foregroundStyle(.secondary) }
-                            if let date = plant.archivedAt { Text(date.formatted(date: .abbreviated, time: .omitted)).font(.caption2).foregroundStyle(.secondary) }
+                            if let date = plant.archivedAt { Text(date.gardenFormatted(date: .abbreviated, time: .omitted)).font(.caption2).foregroundStyle(.secondary) }
                         }
                     }
                 }
@@ -2028,7 +2122,7 @@ struct CareEventRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(event.displayTitle).font(.subheadline.weight(.medium))
                 if let plantName { Text(plantName).font(.caption).foregroundStyle(.secondary) }
-                Text(event.date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                Text(event.date.gardenFormatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
                 if event.kind == .watering, let ml = Double(event.note), ml.isFinite {
                     Text(CareUnits.water(ml)).font(.caption).foregroundStyle(.secondary)
                 }
@@ -2147,9 +2241,12 @@ struct GardenStatsView: View {
                         } else {
                             Chart(data.buckets) { bucket in
                                 BarMark(x: .value("Date", bucket.date, unit: period == 0 ? .month : .day), y: .value("Care", Double(bucket.count) * progress)).foregroundStyle(leaf).cornerRadius(4)
-                            }.frame(height: 180).chartYScale(domain: 0...max(1, Double(data.buckets.map(\.count).max() ?? 1))).chartXSelection(value: $selection)
+                            }.frame(height: 180).chartYScale(domain: 0...max(1, Double(data.buckets.map(\.count).max() ?? 1))).chartXAxis { AxisMarks { value in
+                                AxisGridLine(); AxisTick()
+                                AxisValueLabel { if let date = value.as(Date.self) { Text(date.formatted(.dateTime.month(.abbreviated).day().locale(Locale(identifier: AppLanguage.code)))) } }
+                            } }.chartXSelection(value: $selection)
                             if let selection, let nearest = data.buckets.min(by: { abs($0.date.timeIntervalSince(selection)) < abs($1.date.timeIntervalSince(selection)) }) {
-                                LabeledContent(nearest.date.formatted(date: .abbreviated, time: .omitted), value: "\(nearest.count)")
+                                LabeledContent(nearest.date.gardenFormatted(date: .abbreviated, time: .omitted), value: "\(nearest.count)")
                             }
                             Text(L("Touch the chart to inspect a date.", "Bir tarihi incelemek için grafiğe dokun.")).font(.caption).foregroundStyle(.secondary)
                         }
@@ -2185,7 +2282,7 @@ struct GardenStatsView: View {
                 }
             }.padding(18)
         }.background(gardenBackground).navigationTitle(L("Garden statistics", "Bahçe istatistikleri"))
-            .task(id: "\(period)-\(section)-\(includeDemo)") {
+            .task(id: "\(period)-\(section)-\(includeDemo)-\(data.waterings)-\(data.measured)-\(data.monthly)") {
                 if reduceMotion { progress = 1; return }
                 progress = 0
                 try? await Task.sleep(for: .milliseconds(30))
@@ -2486,6 +2583,7 @@ struct PersonalizationView: View {
     @AppStorage("appLanguage") private var language = "system"
     @AppStorage("careUnits") private var units = "metric"
     @AppStorage("dashboardUpcoming") private var upcoming = true
+    @AppStorage("gardenSwipeEnabled") private var swipeEnabled = true
     var body: some View {
         Form {
             Section(L("Language", "Dil")) {
@@ -2502,6 +2600,7 @@ struct PersonalizationView: View {
             }
             Section(L("Dashboard", "Ana ekran")) {
                 Toggle(L("Upcoming checks", "Yaklaşan kontroller"), isOn: $upcoming)
+                Toggle(isOn: $swipeEnabled) { Label(L("Swipe between pages", "Kaydırarak sayfa değiştir"), systemImage: "hand.draw") }
             }
         }.navigationTitle(L("Personalization", "Kişiselleştirme"))
             .onChange(of: language) { _, _ in store.refreshNotifications() }
@@ -2525,7 +2624,7 @@ struct CustomTaskEditor: View {
                     } label: {
                         VStack(alignment: .leading) {
                             Text(task.title)
-                            Text(task.next.formatted(date: .abbreviated, time: .omitted)).font(.caption).foregroundStyle(.secondary)
+                            Text(task.next.gardenFormatted(date: .abbreviated, time: .omitted)).font(.caption).foregroundStyle(.secondary)
                         }
                     }.swipeActions {
                         Button(role: .destructive) { store.removeCustom(plantID, taskID: task.id) } label: { Label(L("Delete", "Sil"), systemImage: "trash") }
@@ -2672,10 +2771,10 @@ struct PhotoComparison: View {
                     panel(second, title: L("After", "Sonra"))
                 }
                 Picker(L("Before", "Önce"), selection: $first) {
-                    ForEach(photos) { event in Text(event.date.formatted(date: .abbreviated, time: .shortened)).tag(Optional(event.id)) }
+                    ForEach(photos) { event in Text(event.date.gardenFormatted(date: .abbreviated, time: .shortened)).tag(Optional(event.id)) }
                 }.pickerStyle(.menu)
                 Picker(L("After", "Sonra"), selection: $second) {
-                    ForEach(photos) { event in Text(event.date.formatted(date: .abbreviated, time: .shortened)).tag(Optional(event.id)) }
+                    ForEach(photos) { event in Text(event.date.gardenFormatted(date: .abbreviated, time: .shortened)).tag(Optional(event.id)) }
                 }.pickerStyle(.menu)
             }.padding(16)
         }.navigationTitle(L("Compare photos", "Fotoğrafları karşılaştır"))
@@ -2686,7 +2785,7 @@ struct PhotoComparison: View {
             Text(title).font(.headline)
             if let event = photos.first(where: { $0.id == id }), let image = store.image(event.photo) {
                 Image(uiImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 12))
-                Text(event.date.formatted(date: .abbreviated, time: .omitted)).font(.caption)
+                Text(event.date.gardenFormatted(date: .abbreviated, time: .omitted)).font(.caption)
             }
         }.frame(maxWidth: .infinity)
     }
@@ -2853,7 +2952,7 @@ struct PlantProfileEditor: View {
                 Toggle(L("Purchase date", "Satın alma tarihi"), isOn: $hasPurchase)
                 if hasPurchase {
                     DatePicker(L("Purchase date", "Satın alma tarihi"), selection: $purchase, in: ...Date(), displayedComponents: .date)
-                    Text(L("Time since purchase", "Satın alımdan beri") + " · " + purchase.formatted(.relative(presentation: .named))).font(.caption).foregroundStyle(.secondary)
+                    Text(L("Time since purchase", "Satın alımdan beri") + " · " + purchase.formatted(.relative(presentation: .named).locale(Locale(identifier: AppLanguage.code)))).font(.caption).foregroundStyle(.secondary)
                 }
                 TextField(L("Tags", "Etiketler"), text: $tags, axis: .vertical)
                 Text(L("Separate tags with commas.", "Etiketleri virgülle ayır.")).font(.caption).foregroundStyle(.secondary)
@@ -3020,7 +3119,7 @@ struct GardenReportShare: View {
             LabeledContent(L("Waterings", "Sulamalar"), value: "\(data.waterings)")
             LabeledContent(L("Recorded water", "Kayıtlı su"), value: CareUnits.volume(data.waterML))
             LabeledContent(L("Journal photos", "Günlük fotoğrafları"), value: "\(data.photos)")
-            Text(Date().formatted(date: .abbreviated, time: .omitted)).font(.caption)
+            Text(Date().gardenFormatted(date: .abbreviated, time: .omitted)).font(.caption)
         }.padding(24).foregroundStyle(forest).background(cream)
     }
 }
@@ -3098,5 +3197,129 @@ struct NativeGardenTabs: ViewModifier {
         #else
         content
         #endif
+    }
+}
+
+
+private struct GardenWelcomeCard: View {
+    let index: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var appeared = false
+    var body: some View {
+        GardenCard(tint: leaf) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("NURTURIA").font(.caption.weight(.semibold)).tracking(1.8).foregroundStyle(leaf)
+                    Text(GardenGreeting.text(index))
+                        .font(.system(.title, design: .rounded, weight: .bold))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(.primary)
+                        .id(index)
+                        .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: 8)))
+                    Text(L("A little care, a little joy.", "Biraz bakım, biraz mutluluk.")).font(.subheadline).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                BrandMark(size: 64)
+                    .rotationEffect(.degrees(appeared || reduceMotion ? 0 : -7))
+                    .scaleEffect(appeared || reduceMotion ? 1 : 0.92)
+            }.padding(.vertical, 6)
+        }
+        .opacity(appeared || reduceMotion ? 1 : 0.65)
+        .animation(reduceMotion ? nil : GardenMotion.soft, value: index)
+        .task(id: index) {
+            if reduceMotion { appeared = true; return }
+            appeared = false
+            try? await Task.sleep(for: .milliseconds(25))
+            guard !Task.isCancelled else { return }
+            withAnimation(GardenMotion.settle) { appeared = true }
+        }
+    }
+}
+
+private struct GardenTabStepKey: EnvironmentKey {
+    static let defaultValue: ((Int) -> Void)? = nil
+}
+private extension EnvironmentValues {
+    var gardenTabStep: ((Int) -> Void)? {
+        get { self[GardenTabStepKey.self] }
+        set { self[GardenTabStepKey.self] = newValue }
+    }
+}
+private struct GardenRootSwipe: ViewModifier {
+    var enabled = true
+    @AppStorage("gardenSwipeEnabled") private var swipeEnabled = true
+    @Environment(\.gardenTabStep) private var step
+    func body(content: Content) -> some View {
+        content.modifier(GardenPageSwipe(enabled: enabled && swipeEnabled && step != nil) { delta in step?(delta) })
+    }
+}
+// Recognize deliberate horizontal gestures in the inner edge margins only.
+// The outermost 20pt are left to iOS back navigation; central carousels,
+// graphs, calendar gestures and scrolling keep their normal interactions.
+private struct GardenPageSwipe: ViewModifier {
+    let enabled: Bool
+    let onStep: (Int) -> Void
+    @Environment(\.layoutDirection) private var layout
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var width: CGFloat = 0
+    @GestureState private var displacement: CGFloat = 0
+    private func qualifies(_ value: DragGesture.Value) -> Bool {
+        guard enabled, width > 0 else { return false }
+        let x = value.startLocation.x
+        let innerEdge = (x >= 20 && x <= 48) || (x <= width - 20 && x >= width - 48)
+        let horizontal = abs(value.translation.width) > 1.65 * abs(value.translation.height)
+        let inward = x < width / 2 ? value.translation.width > 0 : value.translation.width < 0
+        return innerEdge && horizontal && inward
+    }
+    func body(content: Content) -> some View {
+        content
+            .background { GeometryReader { geometry in
+                Color.clear.onAppear { width = geometry.size.width }
+                    .onChange(of: geometry.size.width) { _, value in width = value }
+            } }
+            .offset(x: reduceMotion ? 0 : displacement)
+            .simultaneousGesture(DragGesture(minimumDistance: 24)
+                .updating($displacement) { value, state, _ in
+                    if qualifies(value) { state = min(64, max(-64, value.translation.width * 0.35)) }
+                }
+                .onEnded { value in
+                    guard qualifies(value), abs(value.translation.width) >= 68 else { return }
+                    let direction = value.translation.width < 0 ? 1 : -1
+                    onStep(layout == .rightToLeft ? -direction : direction)
+                }, including: enabled ? .all : .none)
+    }
+}
+
+private let gardenDragType = UTType(exportedAs: "com.talhaates.nurturia.plant-order")
+private struct GardenReorderTarget: ViewModifier {
+    let id: UUID
+    let enabled: Bool
+    let onDropPlant: (UUID) -> Void
+    @State private var targeted = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewBuilder func body(content: Content) -> some View {
+        if enabled {
+            content
+                .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(targeted ? leaf : .clear, lineWidth: 2) }
+                .scaleEffect(targeted && !reduceMotion ? 0.97 : 1)
+                .animation(reduceMotion ? nil : GardenMotion.settle, value: targeted)
+                .onDrag {
+                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                    let provider = NSItemProvider()
+                    let data = Data(id.uuidString.utf8)
+                    provider.registerDataRepresentation(forTypeIdentifier: gardenDragType.identifier, visibility: .ownProcess) { completion in
+                        completion(data, nil)
+                        return nil
+                    }
+                    return provider
+                }
+                .onDrop(of: [gardenDragType], isTargeted: $targeted) { providers in
+                    guard let provider = providers.first else { return false }
+                    provider.loadDataRepresentation(forTypeIdentifier: gardenDragType.identifier) { data, _ in
+                        guard let data, let raw = String(data: data, encoding: .utf8), let source = UUID(uuidString: raw), source != id else { return }
+                        Task { @MainActor in onDropPlant(source); UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+                    }
+                    return true
+                }
+        } else { content }
     }
 }
