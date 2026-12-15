@@ -1,11 +1,14 @@
 name: iPhone IPA Build
 on:
   push:
-    branches: [main]
+    branches: [main, release/experience-1.1]
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ipa-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: macos-15
@@ -48,7 +51,8 @@ jobs:
           "$RUNNER_TEMP/plantcare-tests"
       - name: Validate privacy and brand resources
         run: |
-          plutil -lint PlantCare/PrivacyInfo.xcprivacy
+          plutil -lint PlantCare/PrivacyInfo.xcprivacy NurturiaWidgets/PrivacyInfo.xcprivacy PlantCare/Nurturia.entitlements NurturiaWidgets/NurturiaWidgets.entitlements
+          python3 Tests/app_store_audit.py
           python3 Tests/brand_check.py
           if grep -R 'PLANTCARE_DEMO_TOOLS' PlantCare PlantCare.xcodeproj; then echo "Demo compilation flag remains"; exit 1; fi
       - name: Build unsigned iPhoneOS app
@@ -62,6 +66,11 @@ jobs:
           APP="$RUNNER_TEMP/DeviceBuild/Build/Products/Release-iphoneos/PlantCare.app"
           test -f "$APP/PlantCare"
           test -f "$APP/PrivacyInfo.xcprivacy"
+          EXT="$APP/PlugIns/NurturiaWidgets.appex"
+          test -f "$EXT/NurturiaWidgets"
+          test -f "$EXT/PrivacyInfo.xcprivacy"
+          test "$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$EXT/Info.plist")" = "com.talhaates.nurturia.widgets"
+          xcrun lipo "$EXT/NurturiaWidgets" -verify_arch arm64
           test -d "$APP/LaunchScreen.storyboardc" || test -d "$APP/Base.lproj/LaunchScreen.storyboardc"
           test "$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$APP/Info.plist")" = "com.talhaates.nurturia"
           xcrun lipo "$APP/PlantCare" -verify_arch arm64
@@ -90,12 +99,13 @@ jobs:
           if-no-files-found: ignore
 
   publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/experience-1.1')
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: PlantCare-unsigned-IPA
@@ -115,10 +125,19 @@ jobs:
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           unzip -tq ipa/PlantCare-unsigned.ipa
           tag="v$VERSION"
+          RELEASE_FLAGS=(--latest)
+          if [[ "$GITHUB_REF" == "refs/heads/release/experience-1.1" ]]; then
+            tag="v$VERSION-rc.$GITHUB_RUN_NUMBER"
+            RELEASE_FLAGS=(--prerelease --latest=false)
+          fi
           if gh release view "$tag" --repo "$GH_REPO" >/dev/null 2>&1; then
             echo "Release already exists; leaving historical release unchanged."
             exit 0
           fi
-          mv ipa/PlantCare-unsigned.ipa "ipa/Nurturia-v$VERSION-unsigned.ipa"
+          mv ipa/PlantCare-unsigned.ipa "ipa/Nurturia-$tag-unsigned.ipa"
           printf '%s\n\n%s\n' 'Unsigned ARM64 IPA for physical iPhone; sign before installation.' "Source commit: $SOURCE_SHA. See CHANGELOG.md at this tag for details." > "$RUNNER_TEMP/notes.md"
-          gh release create "$tag" "ipa/Nurturia-v$VERSION-unsigned.ipa" --repo "$GH_REPO" --target "$SOURCE_SHA" --title "Nurturia v$VERSION" --latest --notes-file "$RUNNER_TEMP/notes.md"
+          if [[ "$GITHUB_REF" == "refs/heads/release/experience-1.1" ]]; then
+            python3 -c 'import json; print(json.load(open("docs/release-notes.json")).get("v1.1.0-rc.1", "Unsigned device-test candidate / İmzasız cihaz testi adayı"))' > "$RUNNER_TEMP/notes.md"
+            printf '\nSource commit: %s\n' "$SOURCE_SHA" >> "$RUNNER_TEMP/notes.md"
+          fi
+          gh release create "$tag" "ipa/Nurturia-$tag-unsigned.ipa" --repo "$GH_REPO" --target "$SOURCE_SHA" --title "Nurturia $tag" "${RELEASE_FLAGS[@]}" --notes-file "$RUNNER_TEMP/notes.md"
