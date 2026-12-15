@@ -95,18 +95,55 @@ struct RootView: View {
     @EnvironmentObject var store: PlantStore
     @AppStorage("hasOnboardedV2") private var hasOnboarded = false
     @State private var activeTab = 0
+    @State private var routed: GardenRoute?
+    @State private var settingsRevision = UUID()
+    @State private var todayRevision = UUID()
     var body: some View {
         TabView(selection: $activeTab) {
-            TodayView().tabItem { Label(L("Today", "Bugün"), systemImage: "house.fill") }.tag(0)
+            TodayView().id(todayRevision).tabItem { Label(L("Today", "Bugün"), systemImage: "house.fill") }.tag(0)
             CollectionView().tabItem { Label(L("My plants", "Bitkilerim"), systemImage: "leaf.fill") }.tag(1)
             ScheduleView().tabItem { Label(L("Calendar", "Takvim"), systemImage: "calendar") }.tag(2)
-            SettingsView().tabItem { Label(L("Settings", "Ayarlar"), systemImage: "gearshape") }.tag(3)
+            SettingsView().id(settingsRevision).tabItem { Label(L("Settings", "Ayarlar"), systemImage: "gearshape") }.tag(3)
         }
         .tint(leaf)
         .modifier(NativeGardenTabs())
         .sensoryFeedback(.selection, trigger: activeTab)
+        .onChange(of: store.pendingRoute, initial: true) { _, _ in consumeRoute() }
+        .onChange(of: hasOnboarded) { _, _ in consumeRoute() }
+        .sheet(item: $routed) { route in
+            switch route {
+            case .newPlant: PlantEditor(plant: nil)
+            default:
+                NavigationStack {
+                    Group {
+                        switch route {
+                        case .plant(let id): PlantDetail(id: id)
+                        case .photo(let id): JournalPhotoComposer(plantID: id)
+                        case .backup: BackupView()
+                        case .qr: PlantLabelScanner()
+                        case .statistics: GardenStatsView()
+                        default: EmptyView()
+                        }
+                    }.toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("Done", "Bitti")) { routed = nil } } }
+                }
+            }
+        }
         .fullScreenCover(isPresented: Binding(get: { !hasOnboarded }, set: { if !$0 { hasOnboarded = true } })) { OnboardingView() }
         .alert(L("Something went wrong", "Bir sorun oluştu"), isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) { Button("OK") { store.errorMessage = nil } } message: { Text(store.errorMessage ?? "") }
+    }
+    private func consumeRoute() {
+        guard hasOnboarded, let route = store.pendingRoute else { return }
+        store.pendingRoute = nil
+        switch route {
+        case .today:
+            routed = nil; todayRevision = UUID(); activeTab = 0
+        case .settings:
+            routed = nil; settingsRevision = UUID(); activeTab = 3
+        case .plant(let id), .photo(let id):
+            if store.plant(id)?.isActive == true { activeTab = 1; routed = route }
+            else { routed = nil; todayRevision = UUID(); activeTab = 0 }
+        default: routed = route
+        }
     }
 }
 struct PlantThumb: View {
@@ -225,7 +262,7 @@ struct TodayView: View {
                         GardenCard {
                             VStack(alignment: .leading, spacing: 12) {
                                 ForEach(recent) { item in
-                                    Button { selected = item.plant } label: { CareEventRow(event: item.event, plantName: item.plant.name) }.buttonStyle(.plain)
+                                    Button { selected = item.plant } label: { CareEventRow(event: item.event, plantName: item.plant.name, plantID: item.plant.id) }.buttonStyle(.plain)
                                 }
                             }
                         }
@@ -488,23 +525,26 @@ struct PlantDetail: View {
     @State private var archiveSheet = false
     @State private var reason = ""
     @State private var delete = false
-    @State private var journalItem: PhotosPickerItem?
     @State private var editingPlan = false
     @State private var measuring = false
     @State private var height = ""
     @State private var historyEditor = false
     @State private var customEditor = false
-    @State private var journalCamera = false
     @State private var postponeEditor = false
     @State private var postponeDays = 1
     @State private var profile = false
+    @State private var section = "overview"
+    @State private var coverPreview = false
+    @State private var composePhoto = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         Group {
             if let p = store.plant(id) {
                 List {
                     Section {
                         HStack(spacing: 16) {
-                            PlantThumb(photo: p.photo, size: 100)
+                            Button { coverPreview = true } label: { PlantThumb(photo: p.photo, size: 88) }
+                                .buttonStyle(.plain).disabled(p.photo == nil).accessibilityLabel(L("View photo", "Fotoğrafı görüntüle"))
                             VStack(alignment: .leading, spacing: 7) {
                                 Text(p.name).font(.title2.bold())
                                 if !p.species.isEmpty { Text(p.species).font(.subheadline).italic() }
@@ -512,14 +552,28 @@ struct PlantDetail: View {
                                 if !p.pot.isEmpty { Text(p.pot).font(.caption) }
                             }.foregroundStyle(.primary)
                         }
-                        if !p.notes.isEmpty { Text(p.notes).font(.subheadline) }
-                        HStack { Label(p.status.title, systemImage: p.status.symbol).font(.subheadline).foregroundStyle(leaf); Spacer(); if p.favorite == true { Image(systemName: "heart.fill").foregroundStyle(leaf) }; if p.pinned == true { Image(systemName: "pin.fill").foregroundStyle(leaf) } }
-                        if let purchase = p.purchasedAt { LabeledContent(L("Purchase date", "Satın alma tarihi"), value: purchase.formatted(date: .abbreviated, time: .omitted)) }
-                        if let tags = p.personalTags, !tags.isEmpty { Text(tags.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) }
-                        if p.paused(), let until = p.pausedUntil { Label(L("Paused until", "Duraklatıldı:") + " " + until.formatted(date: .abbreviated, time: .omitted), systemImage: "pause.circle").foregroundStyle(.orange) }
-                        Button { profile = true } label: { Label(L("Plant profile", "Bitki profili"), systemImage: "slider.horizontal.3") }
-                        NavigationLink { GardenStatsView(plantID: id) } label: { Label(L("Plant statistics", "Bitki istatistikleri"), systemImage: "chart.bar.xaxis") }
-                        NavigationLink { PlantShareView(plant: p) } label: { Label(L("Share plant card", "Bitki kartını paylaş"), systemImage: "square.and.arrow.up") }
+                        HStack {
+                            Label(p.status.title, systemImage: p.status.symbol).font(.subheadline).foregroundStyle(leaf)
+                            Spacer()
+                            if p.favorite == true { Image(systemName: "heart.fill").foregroundStyle(leaf) }
+                            if p.pinned == true { Image(systemName: "pin.fill").foregroundStyle(leaf) }
+                        }
+                        Picker(L("Plant sections", "Bitki bölümleri"), selection: $section) {
+                            Text(L("Overview", "Genel")).tag("overview")
+                            Text(L("Care", "Bakım")).tag("care")
+                            Text(L("Growth", "Gelişim")).tag("growth")
+                            Text(L("Details", "Bilgiler")).tag("info")
+                        }.pickerStyle(.segmented).listRowInsets(EdgeInsets(top: 10, leading: 8, bottom: 10, trailing: 8))
+                    }
+                    if section == "info" {
+                        Section(L("Plant profile", "Bitki profili")) {
+                            if !p.notes.isEmpty { Text(p.notes).font(.subheadline) }
+                            if let purchase = p.purchasedAt { LabeledContent(L("Purchase date", "Satın alma tarihi"), value: purchase.formatted(date: .abbreviated, time: .omitted)) }
+                            if let tags = p.personalTags, !tags.isEmpty { Text(tags.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) }
+                            if p.paused(), let until = p.pausedUntil { Label(L("Paused until", "Duraklatıldı:") + " " + until.formatted(date: .abbreviated, time: .omitted), systemImage: "pause.circle").foregroundStyle(.orange) }
+                            Button { profile = true } label: { Label(L("Plant profile", "Bitki profili"), systemImage: "slider.horizontal.3") }
+                            NavigationLink { PlantShareView(plant: p) } label: { Label(L("Share plant card", "Bitki kartını paylaş"), systemImage: "square.and.arrow.up") }
+                        }
                     }
                     if !p.isActive {
                         Section {
@@ -528,10 +582,11 @@ struct PlantDetail: View {
                             Button(L("Move to my plants", "Bitkilerime taşı")) { store.activate(id) }
                         }
                     }
-                    if let species = Species.match(p.species) {
+                    if section == "info", let species = Species.match(p.species) {
                         Section(L("Plant guide", "Bitki rehberi")) { SpeciesGuide(species: species) }
                     }
                     if p.isActive {
+                    if section == "overview" {
                     Section(L("Watering", "Sulama")) {
                         LabeledContent(L("Next soil check", "Sonraki toprak kontrolü"), value: p.scheduled(p.nextCheck).formatted(date: .abbreviated, time: .omitted))
                         LabeledContent(L("Last watered", "Son sulama"), value: p.lastWatered?.formatted(date: .abbreviated, time: .omitted) ?? L("Not recorded", "Kayıt yok"))
@@ -549,6 +604,8 @@ struct PlantDetail: View {
                         Button { store.postpone(id, days: 1, moist: false) } label: { Label(L("Remind me tomorrow", "Yarın hatırlat"), systemImage: "clock") }
                         Button { postponeDays = 1; postponeEditor = true } label: { Label(L("Choose delay", "Erteleme süresi seç"), systemImage: "clock.badge") }
                     }
+                    }
+                    if section == "care" {
                     Section(L("Care plans", "Bakım planları")) {
                         ForEach(p.carePlans ?? []) { plan in
                             VStack(alignment: .leading, spacing: 9) {
@@ -564,6 +621,8 @@ struct PlantDetail: View {
                         }
                         Button { editingPlan = true } label: { Label(L("Manage reminders", "Bakım hatırlatıcılarını düzenle"), systemImage: "calendar.badge.plus") }
                     }
+                    }
+                    if section == "care" {
                     Section(L("Custom care", "Özel bakım")) {
                         ForEach(p.customTasks ?? []) { task in
                             VStack(alignment: .leading, spacing: 6) {
@@ -574,11 +633,17 @@ struct PlantDetail: View {
                         }
                         Button { customEditor = true } label: { Label(L("Manage custom tasks", "Özel görevleri yönet"), systemImage: "plus.circle") }
                     }
+                    }
+                    if section == "growth" {
                     Section(L("Growth", "Gelişim")) {
                         GrowthSummary(plant: p)
+                        NavigationLink { GardenStatsView(plantID: id) } label: { Label(L("Plant statistics", "Bitki istatistikleri"), systemImage: "chart.bar.xaxis") }
+                        Button { composePhoto = true } label: { Label(L("Add journal photo", "Günlüğe fotoğraf ekle"), systemImage: "photo.badge.plus") }
                         Button { height = ""; measuring = true } label: { Label(L("Record height", "Boy ölçümü ekle"), systemImage: "ruler") }
                         NavigationLink { GrowthGallery(plantID: id) } label: { Label(L("Photo timeline", "Fotoğraflı gelişim"), systemImage: "photo.on.rectangle") }
                     }
+                    }
+                    if section == "care" {
                     Section(L("Other care", "Diğer bakım")) {
                         Button { store.care(id, kind: .fertilizing) } label: { Label(L("Log fertilizing", "Gübreleme kaydet"), systemImage: "leaf.fill") }
                         Button { store.care(id, kind: .pruning) } label: { Label(L("Log pruning", "Budama kaydet"), systemImage: "scissors") }
@@ -587,18 +652,16 @@ struct PlantDetail: View {
                             Button { store.care(id, kind: .cleaning) } label: { Label(L("Leaves cleaned", "Yapraklar temizlendi"), systemImage: "sparkles") }
                             Button { store.care(id, kind: .rotating) } label: { Label(L("Plant rotated", "Bitki döndürüldü"), systemImage: "arrow.clockwise") }
                         } label: { Label(L("More care activities", "Diğer bakım işlemleri"), systemImage: "ellipsis.circle") }
-                        PhotosPicker(selection: $journalItem, matching: .images) { Label(L("Add journal photo", "Günlüğe fotoğraf ekle"), systemImage: "photo") }
-                        if UIImagePickerController.isSourceTypeAvailable(.camera) { Button { journalCamera = true } label: { Label(L("Take photo", "Fotoğraf çek"), systemImage: "camera") } }
+                        Button { composePhoto = true } label: { Label(L("Add journal photo", "Günlüğe fotoğraf ekle"), systemImage: "photo.badge.plus") }
                     }
-                    Section(L("Other care journal", "Diğer bakım günlüğü")) {
-                        RecentCareRows(items: p.events.filter { (CarePlan.kinds.contains($0.kind) || $0.kind == .custom) }.sorted { $0.date > $1.date }, empty: L("No other care recorded.", "Henüz diğer bakım kaydı yok.")) { event in
-                            CareEventRow(event: event)
-                        }
                     }
+                    if section == "info" {
                     Section(L("Plant tools", "Bitki araçları")) {
                         NavigationLink { PlantHealthView() } label: { Label(L("Health checklist", "Sağlık kontrolü"), systemImage: "cross.case") }
                         NavigationLink { PlantLabelView(plant: p) } label: { Label(L("QR plant label", "QR bitki etiketi"), systemImage: "qrcode") }
                     }
+                    }
+                    if section == "info" {
                     Section(L("Light assessment", "Işık değerlendirmesi")) {
                         NavigationLink { LightAssessmentView(plantID: id) } label: {
                             Label(L("Observe your plant's location", "Bitkinin konumunu değerlendir"), systemImage: "sun.max")
@@ -609,28 +672,41 @@ struct PlantDetail: View {
                         }
                     }
                     }
+                    }
+                    if section == "care" {
                     Section(L("Care journal", "Bakım günlüğü")) {
                         RecentCareRows(items: p.events.sorted { $0.date > $1.date }, empty: L("No care recorded yet.", "Henüz bakım kaydı yok.")) { event in
-                            CareEventRow(event: event)
+                            CareEventRow(event: event, plantID: id)
                         }
                         Button { historyEditor = true } label: { Label(L("Manage care history", "Bakım geçmişini yönet"), systemImage: "pencil.and.list.clipboard") }
                     }
+                    }
+                    if section == "overview" && p.isActive {
+                        Section(L("Upcoming care", "Yaklaşan bakım")) {
+                            ForEach(Array((p.carePlans ?? []).sorted { $0.next < $1.next }.prefix(3))) { plan in
+                                LabeledContent(plan.title, value: p.scheduled(plan.next).formatted(date: .abbreviated, time: .omitted))
+                            }
+                            Button(L("All care", "Tüm bakımlar")) { withAnimation(reduceMotion ? nil : GardenMotion.soft) { section = "care" } }
+                        }
+                    }
+                    if section == "info" {
                     Section {
                         if p.isActive {
                             Button { reason = ""; archiveSheet = true } label: { Label(L("Archive plant", "Bitkiyi arşivle"), systemImage: "archivebox") }
                         }
                         Button(L("Delete plant", "Bitkiyi sil"), role: .destructive) { delete = true }
                     }
-                }.navigationTitle(p.name).navigationBarTitleDisplayMode(.inline)
+                    }
+                }.scrollContentBackground(.hidden).background(gardenBackground).navigationTitle(p.name).navigationBarTitleDisplayMode(.inline)
+                    .animation(reduceMotion ? nil : GardenMotion.soft, value: section)
+                    .fullScreenCover(isPresented: $coverPreview) { GardenPhotoBrowser(plantID: id, eventID: nil) }
+                    .sheet(isPresented: $composePhoto) { NavigationStack { JournalPhotoComposer(plantID: id) } }
                     .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(L("Edit", "Düzenle")) { edit = true } } }
                     .sheet(isPresented: $edit) { PlantEditor(plant: p) }
                     .sheet(isPresented: $editingPlan) { CarePlanEditor(plant: p) }
                     .sheet(isPresented: $historyEditor) { NavigationStack { CareHistoryEditor(plantID: id) } }
                     .sheet(isPresented: $profile) { NavigationStack { PlantProfileEditor(plant: p) } }
                     .sheet(isPresented: $customEditor) { NavigationStack { CustomTaskEditor(plantID: id) } }
-                    .sheet(isPresented: $journalCamera) { GardenCamera { image in
-                        if let data = image.jpegData(compressionQuality: 0.9) { store.addJournalPhoto(id, data: data) }; journalCamera = false
-                    } }
                     .sheet(isPresented: $postponeEditor) {
                         NavigationStack {
                             Form {
@@ -675,7 +751,6 @@ struct PlantDetail: View {
                     }
                     .confirmationDialog(L("Have you already watered this plant?", "Bu bitkiyi suladın mı?"), isPresented: $confirmWater, titleVisibility: .visible) { Button(L("Yes, record watering", "Evet, sulamayı kaydet")) { store.water(id) } } message: { Text(L("Only water when the plant needs it.", "Yalnızca bitki ihtiyaç duyduğunda sula.")) }
                     .alert(L("Delete this plant and its history?", "Bitki ve bakım geçmişi silinsin mi?"), isPresented: $delete) { Button(L("Delete", "Sil"), role: .destructive) { store.remove(id); dismiss() }; Button(L("Cancel", "İptal"), role: .cancel) {} }
-                    .task(id: journalItem) { if let item = journalItem, let data = try? await item.loadTransferable(type: Data.self), !Task.isCancelled { store.addJournalPhoto(id, data: data); journalItem = nil } }
             } else { GardenEmpty(symbol: "leaf", title: L("Plant unavailable", "Bitki bulunamadı"), message: L("This plant is no longer in your garden.", "Bu bitki artık bahçende değil.")) }
         }
     }
@@ -1086,34 +1161,179 @@ struct GrowthGallery: View {
     @EnvironmentObject var store: PlantStore
     let plantID: UUID
     @State private var monthOnly = false
+    @State private var compose = false
+    @State private var selected: CareEvent?
     var body: some View {
         ScrollView {
             if let p = store.plant(plantID) {
                 let entries = p.events.filter { $0.photo != nil && (!monthOnly || Calendar.current.isDate($0.date, equalTo: Date(), toGranularity: .month)) }.sorted { $0.date > $1.date }
-                Toggle(L("Monthly photos", "Aylık fotoğraflar"), isOn: $monthOnly).padding(.horizontal, 16).padding(.top, 12)
-                if entries.isEmpty {
-                    GardenEmpty(symbol: "photo", title: L("No journal photos", "Günlük fotoğrafı yok"), message: L("Add photos from the plant's care screen.", "Bitkinin bakım ekranından fotoğraf ekle."))
-                } else {
-                    LazyVStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 14) {
+                    Toggle(L("Monthly photos", "Aylık fotoğraflar"), isOn: $monthOnly)
+                    if p.isActive {
+                        Button { compose = true } label: { Label(L("Add journal photo", "Günlüğe fotoğraf ekle"), systemImage: "photo.badge.plus").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
+                    }
+                    if entries.isEmpty {
+                        GardenEmpty(symbol: "photo", title: L("No journal photos", "Günlük fotoğrafı yok"), message: L("Add a photo to start your growth timeline.", "Gelişim günlüğünü başlatmak için fotoğraf ekle."))
+                    } else {
                         if entries.count >= 2 {
                             NavigationLink { PhotoComparison(plantID: plantID) } label: { Label(L("Compare photos", "Fotoğrafları karşılaştır"), systemImage: "rectangle.split.2x1") }.buttonStyle(.bordered)
                             GrowthVideoButton(entries: entries)
                         }
-                        ForEach(entries) { event in
-                            VStack(alignment: .leading, spacing: 10) {
-                                if let img = store.image(event.photo) {
-                                    Image(uiImage: img).resizable().scaledToFit().frame(maxWidth: .infinity).clipShape(RoundedRectangle(cornerRadius: 20))
-                                }
-                                Text(event.date.formatted(date: .long, time: .omitted)).font(.headline)
-                            }.padding(12).background(.background, in: RoundedRectangle(cornerRadius: 24))
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 12)], spacing: 12) {
+                            ForEach(entries) { event in
+                                Button { selected = event } label: {
+                                    VStack(alignment: .leading, spacing: 7) {
+                                        GeometryReader { geo in
+                                            if let img = store.image(event.photo, thumbnail: true) {
+                                                Image(uiImage: img).resizable().scaledToFill().frame(width: geo.size.width, height: geo.size.height).clipped()
+                                            } else { Image(systemName: "photo").frame(maxWidth: .infinity, maxHeight: .infinity) }
+                                        }.aspectRatio(1, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 14))
+                                        Text(event.date.formatted(date: .abbreviated, time: .omitted)).font(.caption.weight(.semibold))
+                                        if let note = event.userNote, !note.isEmpty { Text(note).font(.caption2).lineLimit(2).foregroundStyle(.secondary) }
+                                    }.padding(9).background(.background, in: RoundedRectangle(cornerRadius: 18))
+                                }.buttonStyle(GardenPressStyle()).foregroundStyle(.primary)
+                            }
                         }
-                    }.padding(16)
-                }
+                    }
+                }.padding(16)
             }
         }.background(gardenBackground).navigationTitle(L("Photo timeline", "Fotoğraflı gelişim"))
+            .sheet(isPresented: $compose) { NavigationStack { JournalPhotoComposer(plantID: plantID) } }
+            .fullScreenCover(item: $selected) { event in GardenPhotoBrowser(plantID: plantID, eventID: event.id) }
     }
 }
 
+struct GardenPhotoReference: Identifiable {
+    let eventID: UUID?
+    let name: String
+    let date: Date?
+    let note: String?
+    var id: String { eventID?.uuidString ?? "cover" }
+}
+struct GardenPhotoBrowser: View {
+    @EnvironmentObject var store: PlantStore
+    @Environment(\.dismiss) private var dismiss
+    let plantID: UUID
+    let eventID: UUID?
+    @State private var selection = "cover"
+    @State private var confirmDelete = false
+    private var entries: [GardenPhotoReference] {
+        guard let plant = store.plant(plantID) else { return [] }
+        let cover = plant.photo.map { [GardenPhotoReference(eventID: nil, name: $0, date: nil, note: nil)] } ?? []
+        return cover + plant.events.sorted { $0.date > $1.date }.compactMap { event in
+            event.photo.map { GardenPhotoReference(eventID: event.id, name: $0, date: event.date, note: event.userNote) }
+        }
+    }
+    private var current: GardenPhotoReference? { entries.first { $0.id == selection } }
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title2) }.accessibilityLabel(L("Close", "Kapat"))
+                Spacer()
+                if let index = entries.firstIndex(where: { $0.id == selection }) {
+                    Text("\(index + 1) / \(entries.count)").font(.caption.monospacedDigit())
+                }
+                Spacer()
+                if let current {
+                    Menu {
+                        if let url = store.photoURL(current.name) { ShareLink(item: url) }
+                        if let id = current.eventID {
+                            Button { _ = store.useCoverPhoto(plantID, eventID: id) } label: { Label(L("Use as cover", "Kapak fotoğrafı yap"), systemImage: "photo") }
+                        }
+                        Button(role: .destructive) { confirmDelete = true } label: { Label(L("Delete photo", "Fotoğrafı sil"), systemImage: "trash") }
+                    } label: { Image(systemName: "ellipsis.circle.fill").font(.title2) }
+                }
+            }.padding(.horizontal, 18)
+            if entries.isEmpty {
+                Spacer(); Text(L("No photos", "Fotoğraf yok")); Spacer()
+            } else {
+                TabView(selection: $selection) {
+                    ForEach(entries) { entry in
+                        if let image = store.image(entry.name) { ZoomGardenPhoto(image: image).tag(entry.id) }
+                        else { Image(systemName: "photo").tag(entry.id) }
+                    }
+                }.tabViewStyle(.page(indexDisplayMode: .never))
+                if let current {
+                    Text(current.date?.formatted(date: .long, time: .omitted) ?? L("Cover photo", "Kapak fotoğrafı")).font(.headline)
+                    if let note = current.note, !note.isEmpty { Text(note).font(.subheadline).foregroundStyle(.secondary) }
+                }
+            }
+        }.padding(.vertical, 14).background(Color.black.ignoresSafeArea()).foregroundStyle(.white).preferredColorScheme(.dark)
+            .onAppear { selection = eventID?.uuidString ?? "cover"; if current == nil { selection = entries.first?.id ?? "cover" } }
+            .confirmationDialog(L("Delete this photo?", "Bu fotoğraf silinsin mi?"), isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button(L("Delete", "Sil"), role: .destructive) {
+                    guard let current else { return }
+                    let index = entries.firstIndex(where: { $0.id == current.id }) ?? 0
+                    if store.removePhoto(plantID, eventID: current.eventID) {
+                        if entries.isEmpty { dismiss() } else { selection = entries[min(index, entries.count - 1)].id }
+                    }
+                }
+                Button(L("Cancel", "İptal"), role: .cancel) {}
+            } message: { Text(L("Other records using this image will be kept.", "Bu görseli kullanan diğer kayıtlar korunur.")) }
+    }
+}
+struct ZoomGardenPhoto: View {
+    let image: UIImage
+    @State private var scale: CGFloat = 1
+    @GestureState private var magnification: CGFloat = 1
+    var body: some View {
+        Image(uiImage: image).resizable().scaledToFit()
+            .scaleEffect(max(1, min(5, scale * magnification)))
+            .gesture(MagnifyGesture().updating($magnification) { value, state, _ in state = value.magnification }
+                .onEnded { value in scale = max(1, min(5, scale * value.magnification)) })
+            .onTapGesture(count: 2) { scale = scale > 1 ? 1 : 2 }
+            .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+    }
+}
+struct JournalPhotoComposer: View {
+    @EnvironmentObject var store: PlantStore
+    @Environment(\.dismiss) private var dismiss
+    let plantID: UUID
+    @State private var item: PhotosPickerItem?
+    @State private var camera = false
+    @State private var imageData: Data?
+    @State private var date = Date()
+    @State private var note = ""
+    @State private var loading = false
+    @State private var failed = false
+    var body: some View {
+        Form {
+            Section {
+                if let imageData, let image = UIImage(data: imageData) {
+                    Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 340).frame(maxWidth: .infinity)
+                    Button(role: .destructive) { self.imageData = nil; item = nil } label: { Label(L("Discard photo", "Fotoğraftan vazgeç"), systemImage: "trash") }
+                }
+                PhotosPicker(selection: $item, matching: .images) { Label(L("Choose a photo", "Fotoğraf seç"), systemImage: "photo") }
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    Button { camera = true } label: { Label(imageData == nil ? L("Take photo", "Fotoğraf çek") : L("Retake photo", "Yeniden çek"), systemImage: "camera") }
+                }
+                if loading { ProgressView() }
+            }
+            Section(L("Growth", "Gelişim")) {
+                DatePicker(L("Date", "Tarih"), selection: $date, in: ...Date())
+                TextField(L("Notes", "Notlar"), text: $note, axis: .vertical).lineLimit(2...5)
+            }
+        }.scrollContentBackground(.hidden).background(gardenBackground)
+            .navigationTitle(L("Add journal photo", "Günlüğe fotoğraf ekle")).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(L("Cancel", "İptal")) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L("Save", "Kaydet")) {
+                        if let imageData, store.addJournalPhoto(plantID, data: imageData, date: min(date, Date()), note: note) { dismiss() }
+                        else { failed = true }
+                    }.disabled(imageData == nil || loading)
+                }
+            }
+            .task(id: item) {
+                guard let item else { return }
+                loading = true; defer { loading = false }
+                if let data = try? await item.loadTransferable(type: Data.self), !Task.isCancelled, UIImage(data: data) != nil { imageData = data }
+                else if !Task.isCancelled { failed = true }
+            }
+            .sheet(isPresented: $camera) { GardenCamera { image in imageData = image.jpegData(compressionQuality: 0.9) } }
+            .alert(L("Photo could not be saved.", "Fotoğraf kaydedilemedi."), isPresented: $failed) { Button(L("OK", "Tamam")) {} }
+    }
+}
 
 struct GardenBackupDocument: FileDocument {
     static var readableContentTypes: [UTType] { [.json, .commaSeparatedText] }
@@ -1514,9 +1734,11 @@ struct RecentCareRows<Item: Identifiable, Row: View>: View {
 struct CareEventRow: View {
     let event: CareEvent
     var plantName: String? = nil
+    var plantID: UUID? = nil
+    @State private var preview = false
     var body: some View {
         HStack(spacing: 12) {
-            if event.photo != nil { PlantThumb(photo: event.photo) }
+            if event.photo != nil { Button { preview = true } label: { PlantThumb(photo: event.photo) }.buttonStyle(.plain).disabled(plantID == nil) }
             else { Image(systemName: event.kind.symbol).foregroundStyle(leaf).frame(width: 30) }
             VStack(alignment: .leading, spacing: 4) {
                 Text(event.displayTitle).font(.subheadline.weight(.medium))
@@ -1535,6 +1757,7 @@ struct CareEventRow: View {
             }
             Spacer(minLength: 0)
         }.padding(.vertical, 3).accessibilityElement(children: .combine)
+            .fullScreenCover(isPresented: $preview) { if let plantID { GardenPhotoBrowser(plantID: plantID, eventID: event.id) } }
     }
 }
 
@@ -1657,7 +1880,7 @@ struct GardenStatsView: View {
                     GardenCard {
                         VStack(alignment: .leading, spacing: 10) {
                             Text(L("Recent activity", "Son bakım hareketleri")).font(.title3.bold())
-                            ForEach(Array(data.activities.prefix(5))) { item in CareEventRow(event: item.event, plantName: item.plant.name) }
+                            ForEach(Array(data.activities.prefix(5))) { item in CareEventRow(event: item.event, plantName: item.plant.name, plantID: item.plant.id) }
                         }
                     }
                 }
@@ -2277,29 +2500,20 @@ struct QuickPhotoView: View {
     @EnvironmentObject var store: PlantStore
     @Environment(\.dismiss) var dismiss
     @State private var plantID: UUID?
-    @State private var item: PhotosPickerItem?
-    @State private var camera = false
     var body: some View {
         Form {
             Picker(L("My plants", "Bitkilerim"), selection: $plantID) {
                 Text(L("Select", "Seç")).tag(UUID?.none)
                 ForEach(store.activePlants) { plant in Text(plant.name).tag(Optional(plant.id)) }
             }
-            PhotosPicker(selection: $item, matching: .images) { Label(L("Choose a photo", "Fotoğraf seç"), systemImage: "photo") }.disabled(plantID == nil)
-            if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                Button { camera = true } label: { Label(L("Take photo", "Fotoğraf çek"), systemImage: "camera") }.disabled(plantID == nil)
+            if let plantID {
+                NavigationLink { JournalPhotoComposer(plantID: plantID) } label: { Label(L("Add journal photo", "Günlüğe fotoğraf ekle"), systemImage: "photo.badge.plus") }
             }
-        }.navigationTitle(L("Photo", "Fotoğraf"))
+        }.scrollContentBackground(.hidden).background(gardenBackground).navigationTitle(L("Photo", "Fotoğraf"))
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("Cancel", "İptal")) { dismiss() } } }
-            .task(id: item) {
-                guard let item, let id = plantID, let data = try? await item.loadTransferable(type: Data.self), !Task.isCancelled else { return }
-                store.addJournalPhoto(id, data: data); dismiss()
-            }
-            .sheet(isPresented: $camera) { GardenCamera { image in
-                if let id = plantID, let data = image.jpegData(compressionQuality: 0.85) { store.addJournalPhoto(id, data: data) }; camera = false
-            } }
     }
 }
+
 struct PlantProfileEditor: View {
     @EnvironmentObject var store: PlantStore
     @Environment(\.dismiss) var dismiss
