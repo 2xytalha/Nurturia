@@ -19,7 +19,21 @@ dictionary = contents[2].split("static let translated:",1)[1].split("func L(",1)
 mapped = set(re.findall(r'^\s*"((?:\\.|[^"\\])*)":\s*\[', dictionary, re.M))
 missing = sorted(keys-mapped)
 print(f"App/Store L() keys: {len(keys)}; dictionary matches: {len(keys & mapped)}; not matched: {len(missing)}")
-print("EN/TR are primary; other in-app languages are partial. Do not advertise full translations.")
+languages = ("de","fr","es","it","pt","ru","ja","ko","zh","ar")
+# All literal dictionary rows should have a nonempty translation in every declared language.
+rows = re.findall(r'^\s*"((?:\\.|[^"\\])*)":\s*\[(.*?)\],?\s*
+report = {"literal_keys": len(keys), "dictionary_matches": len(keys & mapped), "unmatched": missing, "partial_dictionary_rows": partial}
+out = pathlib.Path("app-store-localization-audit.json")
+out.write_text(json.dumps(report, ensure_ascii=False, indent=2)+"\n")
+print("PASS: privacy manifest and localization resource structural checks")
+, dictionary, re.M)
+partial = {}
+for key, row in rows:
+    absent = [lang for lang in languages if not re.search(r'"' + lang + r'":\s*"[^"]+', row)]
+    if absent:
+        partial[key] = absent
+print(f"Dictionary rows with missing languages: {len(partial)}")
+print("EN/TR are primary; other in-app languages are partial. Scientific names are intentional where local common names are unavailable.")
 report = {"literal_keys": len(keys), "dictionary_matches": len(keys & mapped), "unmatched": missing}
 out = pathlib.Path("app-store-localization-audit.json")
 out.write_text(json.dumps(report, ensure_ascii=False, indent=2)+"\n")
