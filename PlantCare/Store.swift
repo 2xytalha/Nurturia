@@ -132,6 +132,13 @@ enum GardenRoute: Equatable, Identifiable {
         }
         return commit(updated)
     }
+    // Reorder only active entries. Archived and wished plants retain their slots.
+    func movePlant(_ source: UUID, beforeOrAfter target: UUID) {
+        let active = activePlants
+        guard source != target, let from = active.firstIndex(where: { $0.id == source }),
+              let to = active.firstIndex(where: { $0.id == target }) else { return }
+        moveActive(from: IndexSet(integer: from), to: from < to ? to + 1 : to)
+    }
     func movePlant(_ id: UUID, offset: Int) {
         var active = activePlants
         guard let from = active.firstIndex(where: { $0.id == id }), active.indices.contains(from + offset) else { return }
