@@ -13,9 +13,9 @@ on:
   workflow_dispatch:
     inputs:
       upload:
-        description: 'Sign, validate and upload to App Store Connect / TestFlight'
+        description: 'Sign, validate and upload to App Store Connect / TestFlight (uncheck for preflight only)'
         type: boolean
-        default: false
+        default: true
       signing:
         description: 'Automatic Xcode signing (no local Mac) or manual certificate'
         type: choice
@@ -24,11 +24,11 @@ on:
       version:
         description: 'App Store marketing version (e.g. 1.0.2)'
         type: string
-        default: '1.1.0'
+        default: '1.1.1'
       build_number:
         description: 'Unused ascending App Store build number'
         type: string
-        default: '15'
+        default: '16'
 permissions:
   contents: read
 concurrency:
@@ -36,6 +36,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   preflight:
+    outputs:
+      version: ${{ steps.inspect.outputs.version }}
+      build_number: ${{ steps.inspect.outputs.build_number }}
     runs-on: macos-15
     timeout-minutes: 35
     steps:
@@ -51,7 +54,7 @@ jobs:
           set -euo pipefail
           swiftc PlantCare/Models.swift Tests/CoreTests.swift -o "$RUNNER_TEMP/nurturia-core"
           "$RUNNER_TEMP/nurturia-core"
-          plutil -lint PlantCare/PrivacyInfo.xcprivacy NurturiaWidgets/PrivacyInfo.xcprivacy PlantCare/Nurturia.entitlements NurturiaWidgets/NurturiaWidgets.entitlements
+          plutil -lint PlantCare/Info.plist PlantCare/PrivacyInfo.xcprivacy NurturiaWidgets/PrivacyInfo.xcprivacy PlantCare/Nurturia.entitlements NurturiaWidgets/NurturiaWidgets.entitlements
           plutil -lint PlantCare/en.lproj/InfoPlist.strings PlantCare/tr.lproj/InfoPlist.strings
           python3 Tests/brand_check.py
           python3 Tests/app_store_audit.py
@@ -62,6 +65,7 @@ jobs:
           set -o pipefail
           xcodebuild -project PlantCare.xcodeproj -scheme PlantCare -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/StoreBuild" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ARCHS=arm64 SWIFT_ACTIVE_COMPILATION_CONDITIONS=APP_STORE build 2>&1 | tee "$RUNNER_TEMP/store-preflight.log"
       - name: Inspect App Store build
+        id: inspect
         run: |
           set -euo pipefail
           APP="$RUNNER_TEMP/StoreBuild/Build/Products/Release-iphoneos/PlantCare.app"
@@ -71,6 +75,13 @@ jobs:
           test -f "$APP/tr.lproj/InfoPlist.strings"
           test -f "$APP/en.lproj/InfoPlist.strings"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")" = com.talhaates.nurturia
+          EXT="$APP/PlugIns/NurturiaWidgets.appex"
+          VERSION=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Info.plist")
+          BUILD=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$APP/Info.plist")
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$EXT/Info.plist")" = "$VERSION"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$EXT/Info.plist")" = "$BUILD"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "build_number=$BUILD" >> "$GITHUB_OUTPUT"
           xcrun lipo "$APP/PlantCare" -verify_arch arm64
           xcrun vtool -show-build "$APP/PlantCare"
           if strings "$APP/PlantCare" | grep -E 'sideload/source\.json|releases/download/|releases/latest|altstore://|sidestore://'; then
@@ -89,7 +100,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   testflight:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.upload == true
+    # An explicitly approved release commit triggers upload immediately after preflight.
+    # Ordinary pushes are preflight-only; no accidental upload on README or fix commits.
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.upload == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[testflight]')))
     needs: preflight
     runs-on: macos-15
     timeout-minutes: 35
@@ -103,17 +116,17 @@ jobs:
       - name: Bundle public developer avatar
         run: bash scripts/app-store/bundle-avatar.sh
       - name: Automatic signing and upload
-        if: inputs.signing == 'automatic'
+        if: github.event_name == 'push' || inputs.signing == 'automatic'
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
-          APP_VERSION: ${{ inputs.version }}
-          BUILD_NUMBER: ${{ inputs.build_number }}
+          APP_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || needs.preflight.outputs.version }}
+          BUILD_NUMBER: ${{ github.event_name == 'workflow_dispatch' && inputs.build_number || needs.preflight.outputs.build_number }}
         run: bash scripts/app-store/upload-automatic.sh
       - name: Sign, archive, validate and upload manually
-        if: inputs.signing == 'manual'
+        if: github.event_name == 'workflow_dispatch' && inputs.signing == 'manual'
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_DISTRIBUTION_P12_BASE64: ${{ secrets.APPLE_DISTRIBUTION_P12_BASE64 }}
@@ -122,6 +135,6 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
-          APP_VERSION: ${{ inputs.version }}
-          BUILD_NUMBER: ${{ inputs.build_number }}
+          APP_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || needs.preflight.outputs.version }}
+          BUILD_NUMBER: ${{ github.event_name == 'workflow_dispatch' && inputs.build_number || needs.preflight.outputs.build_number }}
         run: bash scripts/app-store/upload-testflight.sh
