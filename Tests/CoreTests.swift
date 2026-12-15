@@ -138,6 +138,10 @@ import Foundation
         for language in AppLanguage.choices.dropFirst().filter({ $0 != "en" && $0 != "tr" }) {
             precondition(AppLanguage.text("Test notification", "Test bildirimi", language: language) != "Test notification")
         }
+        for language in AppLanguage.choices.dropFirst().filter({ $0 != "en" && $0 != "tr" }) {
+            precondition(Species.all.allSatisfy { !$0.localizedName(language: language).isEmpty })
+            precondition(AppLanguage.experienceTranslations.values.allSatisfy { !($0[language] ?? "").isEmpty })
+        }
         let many = (0..<1000).map { i -> Plant in var plant = metered; plant.id = UUID(); plant.name = "Plant \(i)"; return plant }
         precondition(GardenInsights(plants: many, period: 0, now: day(14), calendar: calendar).waterings == 3000)
         precondition(GardenExport.csv(many).components(separatedBy: "\r\n").count == 3001)
