@@ -699,6 +699,14 @@ enum AppLanguage {
 }
 func L(_ en: String, _ tr: String) -> String { AppLanguage.text(en, tr, language: AppLanguage.code) }
 
+// Explicit formatting is necessary even when SwiftUI's environment locale is set.
+extension Date {
+    func gardenFormatted(date: Date.FormatStyle.DateStyle, time: Date.FormatStyle.TimeStyle, language: String = AppLanguage.code) -> String {
+        formatted(Date.FormatStyle(date: date, time: time, locale: Locale(identifier: language)))
+    }
+}
+
+
 
 enum BackupError: Error { case unsupported, invalidData, tooLarge, missingPhoto }
 struct GardenBackup: Codable {
@@ -777,7 +785,7 @@ enum Vacation {
     static func handoff(plants: [Plant], through: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         let end = calendar.startOfDay(for: through)
         let today = calendar.startOfDay(for: now)
-        var lines = [L("Plant care checklist", "Bitki bakım listesi"), L("Through ", "Dönüş tarihi: ") + through.formatted(date: .abbreviated, time: .omitted), L("Inspect before acting; only water or perform care when needed. These are current scheduled checks, not forecasts of later care.", "Bakım öncesi kontrol et; yalnızca gerektiğinde sula veya bakım yap. Bunlar mevcut kontrol tarihleri, sonraki bakımların tahmini değildir."), ""]
+        var lines = [L("Plant care checklist", "Bitki bakım listesi"), L("Through ", "Dönüş tarihi: ") + through.gardenFormatted(date: .abbreviated, time: .omitted), L("Inspect before acting; only water or perform care when needed. These are current scheduled checks, not forecasts of later care.", "Bakım öncesi kontrol et; yalnızca gerektiğinde sula veya bakım yap. Bunlar mevcut kontrol tarihleri, sonraki bakımların tahmini değildir."), ""]
         for p in plants where p.isActive {
             var items: [(Date, String)] = []
             if calendar.startOfDay(for: p.scheduled(p.nextCheck, calendar: calendar)) <= end {
@@ -792,7 +800,7 @@ enum Vacation {
             if !items.isEmpty {
                 lines.append(p.name + (p.room.isEmpty ? "" : " · " + p.room))
                 for item in items.sorted(by: { $0.0 < $1.0 }) {
-                    lines.append("• " + item.0.formatted(date: .abbreviated, time: .omitted) + " — " + item.1)
+                    lines.append("• " + item.0.gardenFormatted(date: .abbreviated, time: .omitted) + " — " + item.1)
                 }
                 lines.append("")
             }
