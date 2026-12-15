@@ -1,3 +1,8 @@
+## 1.1.0 — Experience Update (device-test candidate)
+- Experience update: reorganized plant details, compact library and statistics screens, unified plant filters, grid/list editing, photo previews and journal management, notification routing, nine Shortcuts, six home-screen widget types with lock-screen sizes and Control Center controls, and expanded plant-library translations. Physical device validation is required. Widget data requires App Groups; the other ten languages still have some English fallbacks.
+- Deneyim güncellemesi: dört bölümlü bitki detayları, daha düzenli kütüphane ve istatistikler, birleşik filtreleme, kart/liste düzenleme, fotoğraf önizleme ve günlük yönetimi, bildirim yönlendirmesi, dokuz kestirme, altı ana ekran widget türü, kilit ekranı ve Denetim Merkezi kontrolleri, genişletilmiş bitki kütüphanesi çevirileri. Gerçek cihaz testi gereklidir. Widget verileri App Groups yetkisi gerektirir; diğer on dilde bazı İngilizce geri dönüşler devam eder.
+- Original garden database, backup format, bundle ID and QR payload retained. No TestFlight upload until device-test approval.
+
 ## 1.0.3
 - Smoother native animations and button feedback. A clearer empty garden and zero-care dashboard. Expanded five-page welcome guide. New QR label tutorial for creating, printing and scanning your own labels, with replay in Settings. Improved QR error messages, FAQ and developer profile.
 - Daha akıcı native animasyonlar ve buton geri bildirimleri. Boş bahçe ve sıfır bakım durumları daha anlaşılır. Beş sayfalık karşılama rehberi. Kendi QR etiketini oluşturmayı, yazdırmayı ve taramayı öğreten, Ayarlar'dan tekrar açılabilen yeni rehber. QR hata mesajları, SSS ve geliştirici profili iyileştirildi.
